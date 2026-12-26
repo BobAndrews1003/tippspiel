@@ -13,32 +13,26 @@ Dateien werden weiterhin mit WhiteNoise ausgeliefert.
 
 ## Railway-Bucket einrichten
 
-1. Im Railway-Projekt über `Create` einen `Bucket` in derselben Region
-   wie der Webservice anlegen, zum Beispiel mit dem Anzeigenamen
-   `puntero-media`.
-2. Im Bucket unter `Credentials` prüfen, ob `Virtual-hosted-style` oder
-   `Path-style` angegeben ist. Neue Buckets verwenden in der Regel
-   `Virtual-hosted-style`.
-3. Im **Webservice** folgende Variablen als Railway-Referenzen auf die
-   Bucket-Variablen anlegen. `Bucket` im Beispiel ist der tatsächliche
-   Name des Bucket-Service:
+Der Bucket `puntero-media` wird zusammen mit Webservice, Worker,
+PostgreSQL und Redis durch `.railway/railway.ts` in der Region `iad`
+angelegt. Die Datei verbindet folgende Werte automatisch mit dem
+Webservice:
 
-   | Puntero-Variable | Railway-Wert |
-   | --- | --- |
-   | `MEDIA_STORAGE_BACKEND` | `s3` |
-   | `MEDIA_S3_BUCKET_NAME` | `${{Bucket.BUCKET}}` |
-   | `MEDIA_S3_ACCESS_KEY_ID` | `${{Bucket.ACCESS_KEY_ID}}` |
-   | `MEDIA_S3_SECRET_ACCESS_KEY` | `${{Bucket.SECRET_ACCESS_KEY}}` |
-   | `MEDIA_S3_REGION_NAME` | `${{Bucket.REGION}}` |
-   | `MEDIA_S3_ENDPOINT_URL` | `${{Bucket.ENDPOINT}}` |
-   | `MEDIA_S3_ADDRESSING_STYLE` | `virtual` oder laut Credentials `path` |
-   | `MEDIA_S3_QUERYSTRING_EXPIRE` | `3600` |
+| Puntero-Variable | Railway-Wert |
+| --- | --- |
+| `MEDIA_STORAGE_BACKEND` | `s3` |
+| `MEDIA_S3_BUCKET_NAME` | Referenz auf `puntero-media.BUCKET` |
+| `MEDIA_S3_ACCESS_KEY_ID` | Referenz auf `puntero-media.ACCESS_KEY_ID` |
+| `MEDIA_S3_SECRET_ACCESS_KEY` | Referenz auf `puntero-media.SECRET_ACCESS_KEY` |
+| `MEDIA_S3_REGION_NAME` | Referenz auf `puntero-media.REGION` |
+| `MEDIA_S3_ENDPOINT_URL` | Referenz auf `puntero-media.ENDPOINT` |
+| `MEDIA_S3_ADDRESSING_STYLE` | `virtual` |
+| `MEDIA_S3_QUERYSTRING_EXPIRE` | `3600` |
 
-   Für `MEDIA_S3_BUCKET_NAME` muss `BUCKET` verwendet werden, nicht
-   `RAILWAY_BUCKET_NAME`. Die Referenzen vermeiden kopierte
-   Zugangsdaten und übernehmen die Werte der jeweiligen Railway-Umgebung.
-4. Den Webservice neu deployen. Der Standing-Worker benötigt die
-   Bucket-Zugangsdaten derzeit nicht, weil er keine Bilder verarbeitet.
+Für `MEDIA_S3_BUCKET_NAME` wird Railways `BUCKET` und nicht
+`RAILWAY_BUCKET_NAME` verwendet. Neue Railway-Buckets verwenden
+Virtual-hosted-style. Der Standing-Worker erhält keine Bucket-Zugangsdaten,
+weil er keine Bilder verarbeitet.
 
 Echte Zugangsdaten werden niemals in `.env`, `.env.example`, Commits,
 Logs oder Tickets übernommen.

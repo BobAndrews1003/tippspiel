@@ -1,4 +1,5 @@
 {% extends "tipping/base.html" %}
+{% load static %}
 
 {% block title %}{{ group.name }} · Grupo{% endblock %}
 
@@ -339,22 +340,28 @@
           <div class="group-scoring-details-body">
             <div class="group-scoring-values" aria-label="Puntos del grupo">
               <div>
-                <strong>{{ scoring_settings.exact_points }}</strong>
+                <strong data-scoring-summary="exact_points">{{ scoring_settings.exact_points }}</strong>
                 <span>Exacto</span>
               </div>
               <div>
-                <strong>{{ scoring_settings.goal_difference_points }}</strong>
+                <strong data-scoring-summary="goal_difference_points">{{ scoring_settings.goal_difference_points }}</strong>
                 <span>Diferencia</span>
               </div>
               <div>
-                <strong>{{ scoring_settings.tendency_points }}</strong>
+                <strong data-scoring-summary="tendency_points">{{ scoring_settings.tendency_points }}</strong>
                 <span>Tendencia</span>
               </div>
               <div>
-                <strong>{{ scoring_settings.incorrect_points }}</strong>
+                <strong data-scoring-summary="incorrect_points">{{ scoring_settings.incorrect_points }}</strong>
                 <span>Incorrecto</span>
               </div>
             </div>
+
+            {% if scoring_form %}
+              <p class="group-scoring-preview-status" data-scoring-preview-status hidden>
+                Vista previa sin guardar
+              </p>
+            {% endif %}
 
             {% if scoring_settings.is_locked %}
               <div class="group-scoring-lock-note">
@@ -384,7 +391,26 @@
 
                 <fieldset class="field group-scoring-fieldset">
                   <legend>{{ scoring_form.preset.label }}</legend>
-                  {{ scoring_form.preset }}
+                  <div
+                    class="group-scoring-preset-list"
+                    role="radiogroup"
+                    aria-label="{{ scoring_form.preset.label }}"
+                  >
+                    {% for choice in scoring_form.preset %}
+                      <div>
+                        <label
+                          class="group-scoring-preset-option"
+                          for="{{ choice.id_for_label }}"
+                        >
+                          {{ choice.tag }}
+                          <span class="group-scoring-preset-option-body">
+                            <strong>{{ choice.choice_label }}</strong>
+                            <span aria-hidden="true">✓</span>
+                          </span>
+                        </label>
+                      </div>
+                    {% endfor %}
+                  </div>
                   {% for error in scoring_form.preset.errors %}
                     <div class="form-error">{{ error }}</div>
                   {% endfor %}
@@ -767,6 +793,7 @@
 
 {% block extra_js %}
   {{ block.super }}
+  <script src="{% static 'group_scoring.js' %}" defer></script>
   <script>
     (function () {
       async function copyText(value, button) {
@@ -866,41 +893,6 @@
           }
         });
       });
-
-      const scoringForm = document.querySelector(
-        "[data-group-scoring-form]"
-      );
-
-      if (scoringForm) {
-        const scoringPresets = {
-          puntero: [4, 3, 2, 0],
-          classic: [3, 2, 1, 0],
-          exact_focus: [5, 3, 1, 0]
-        };
-        const scoringFieldNames = [
-          "exact_points",
-          "goal_difference_points",
-          "tendency_points",
-          "incorrect_points"
-        ];
-
-        scoringForm.querySelectorAll('input[name="preset"]').forEach((radio) => {
-          radio.addEventListener("change", function () {
-            const values = scoringPresets[radio.value];
-
-            if (!radio.checked || !values) {
-              return;
-            }
-
-            scoringFieldNames.forEach((fieldName, index) => {
-              const field = scoringForm.elements[fieldName];
-              if (field) {
-                field.value = values[index];
-              }
-            });
-          });
-        });
-      }
 
       const brandingForm = document.querySelector(
         "[data-group-branding-form]"

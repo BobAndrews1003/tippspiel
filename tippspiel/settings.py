@@ -140,6 +140,9 @@ ALLOWED_HOSTS = env_list(
     "ALLOWED_HOSTS"
 )
 
+if ON_RAILWAY:
+    ALLOWED_HOSTS.append("healthcheck.railway.app")
+
 
 if DEBUG:
     ALLOWED_HOSTS.extend(
@@ -217,10 +220,11 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
 
+    "anymail",
+
     # django-allauth
     "allauth",
     "allauth.account",
-    "allauth.socialaccount",
 
     # Eigene Anwendung
     "tipping.apps.TippingConfig",
@@ -820,6 +824,16 @@ EMAIL_TIMEOUT = env_int(
     "EMAIL_TIMEOUT",
     10,
 )
+
+if EMAIL_BACKEND == "anymail.backends.resend.EmailBackend":
+    RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
+    if not RESEND_API_KEY:
+        raise RuntimeError("RESEND_API_KEY muss für den Resend-Versand gesetzt werden.")
+
+    ANYMAIL = {
+        "RESEND_API_KEY": RESEND_API_KEY,
+        "REQUESTS_TIMEOUT": EMAIL_TIMEOUT,
+    }
 
 
 DEFAULT_FROM_EMAIL = os.environ.get(
@@ -1628,6 +1642,9 @@ if not DEBUG:
         "SECURE_SSL_REDIRECT",
         default=True,
     )
+
+    if ON_RAILWAY:
+        SECURE_REDIRECT_EXEMPT = [r"^health/$"]
 
 
     # Anfangs bewusst nur eine Stunde.

@@ -472,8 +472,10 @@
                               EN VIVO
                             </span>
                           {% endif %}
-                        {% else %}
+                        {% elif header.match.kickoff %}
                           {{ header.match.kickoff|date:"d.m H:i" }}
+                        {% else %}
+                          Horario por confirmar
                         {% endif %}
                       </div>
                     </th>

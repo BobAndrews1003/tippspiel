@@ -125,7 +125,7 @@
               class="
                 card
                 tip-match-card
-                {% if row.match.kickoff <= now %}
+                {% if row.is_locked %}
                   tip-match-card--locked
                 {% endif %}
               "
@@ -135,14 +135,18 @@
 
               <div class="tip-match-meta">
 
-                <time datetime="{{ row.match.kickoff|date:'c' }}">
-                  {{ row.match.kickoff|date:"d/m/Y · H:i" }}
-                </time>
+                {% if row.match.kickoff %}
+                  <time datetime="{{ row.match.kickoff|date:'c' }}">
+                    {{ row.match.kickoff|date:"d/m/Y · H:i" }}
+                  </time>
+                {% endif %}
 
-                {% if row.match.kickoff <= now %}
+                {% if row.is_locked %}
                   <span class="tip-match-status tip-match-status--locked">
                     Cerrado
                   </span>
+                {% elif not row.match.kickoff %}
+                  <span class="tip-match-status">Horario por confirmar</span>
                 {% else %}
                   <span class="tip-match-status tip-match-status--open">
                     Abierto
@@ -205,7 +209,7 @@
                       class="tip-score-input"
                       value="{% if row.pred %}{{ row.pred.pred_home }}{% endif %}"
                       aria-label="Goles de {{ row.match.home_team }}"
-                      {% if row.match.kickoff <= now %}
+                      {% if row.is_locked or not row.match.kickoff %}
                         disabled
                       {% endif %}
                     >
@@ -239,7 +243,7 @@
                       class="tip-score-input"
                       value="{% if row.pred %}{{ row.pred.pred_away }}{% endif %}"
                       aria-label="Goles de {{ row.match.away_team }}"
-                      {% if row.match.kickoff <= now %}
+                      {% if row.is_locked or not row.match.kickoff %}
                         disabled
                       {% endif %}
                     >
@@ -247,7 +251,7 @@
 
                 </div>
 
-                {% if row.match.kickoff <= now %}
+                {% if row.is_locked %}
                   <span class="tip-score-note">
                     Este pronóstico ya no puede modificarse.
                   </span>

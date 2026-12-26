@@ -632,7 +632,11 @@ def _get_selected_matchday(request, tournament, now):
     if next_match:
         return next_match.matchday
 
-    # 3) Fallback: letzter Spieltag im Turnier (wenn keine zukünftigen Spiele mehr existieren)
+    pending_matchday = _next_unscheduled_matchday(tournament)
+    if pending_matchday is not None:
+        return pending_matchday
+
+    # 3) Fallback: letzter Spieltag im Turnier.
     last_md = (
         Match.objects
         .filter(tournament=tournament)
@@ -643,6 +647,20 @@ def _get_selected_matchday(request, tournament, now):
     )
     return last_md  # kann None sein, wenn es gar keine Matches gibt
 
+
+def _next_unscheduled_matchday(tournament):
+    return (
+        Match.objects.filter(
+            tournament=tournament,
+            kickoff__isnull=True,
+            home_score__isnull=True,
+            matchday__isnull=False,
+        )
+        .exclude(source_status__in=[Match.SourceStatus.CANCELLED, Match.SourceStatus.LIVE])
+        .order_by("matchday")
+        .values_list("matchday", flat=True)
+        .first()
+    )
 
 
 def _prev_next_md(tournament, matchday):
@@ -720,7 +738,7 @@ def dashboard(request):
             )
             .order_by(
                 "stage__sort_order",
-                "kickoff",
+                F("kickoff").asc(nulls_last=True),
                 "home_team",
             )
         )
@@ -747,25 +765,16 @@ def dashboard(request):
         )
     )
 
-    # Ein Spiel ist offen, wenn:
-    # - noch kein vollständiges Ergebnis existiert und
-    # - der Anstoß noch nicht erreicht wurde.
     open_matches = [
         match
         for match in current_matches
-        if (
-            not match.has_result
-            and now < match.kickoff
-        )
+        if match.kickoff is not None and not match.is_locked_at(now)
     ]
 
     locked_matches = [
         match
         for match in current_matches
-        if (
-            match.has_result
-            or now >= match.kickoff
-        )
+        if match.is_locked_at(now)
     ]
 
     has_open_matches = bool(
@@ -806,6 +815,9 @@ def dashboard(request):
         current_matchday_state = (
             "upcoming"
         )
+
+    elif len(locked_matches) < len(current_matches):
+        current_matchday_state = "awaiting_kickoff"
 
     else:
         current_matchday_state = (
@@ -1434,7 +1446,7 @@ def tippen(request):
             )
             .order_by(
                 "stage__sort_order",
-                "kickoff",
+                F("kickoff").asc(nulls_last=True),
                 "home_team",
             )
         )
@@ -1508,6 +1520,7 @@ def tippen(request):
             "pred": predictions.get(
                 match.id
             ),
+            "is_locked": match.is_locked_at(now),
         }
         for match in matches
     ]
@@ -1520,6 +1533,7 @@ def tippen(request):
         saved = 0
         skipped_locked = 0
         skipped_invalid = 0
+        skipped_unscheduled = 0
 
         with transaction.atomic():
             # Mitgliedschaft unmittelbar vor dem Schreiben
@@ -1651,12 +1665,12 @@ def tippen(request):
 
                 # Die Frist möglichst unmittelbar vor dem
                 # tatsächlichen Schreiben prüfen.
-                if (
-                    match.has_result
-                    or timezone.now()
-                    >= match.kickoff
-                ):
+                if match.is_locked_at(timezone.now()):
                     skipped_locked += 1
+                    continue
+
+                if match.kickoff is None:
+                    skipped_unscheduled += 1
                     continue
 
                 Prediction.objects.update_or_create(
@@ -1706,10 +1720,17 @@ def tippen(request):
                 ),
             )
 
+        if skipped_unscheduled > 0:
+            messages.warning(
+                request,
+                "Los pronósticos se habilitan cuando se confirma el horario del partido.",
+            )
+
         if (
             saved == 0
             and skipped_locked == 0
             and skipped_invalid == 0
+            and skipped_unscheduled == 0
         ):
             messages.info(
                 request,
@@ -1821,7 +1842,7 @@ def spieltag(request):
         matches = list(
             Match.objects
             .filter(
-                tournament=group.tournament,
+                tournament=tournament,
                 matchday=matchday,
             )
             .select_related(
@@ -1829,7 +1850,7 @@ def spieltag(request):
             )
             .order_by(
                 "stage__sort_order",
-                "kickoff",
+                F("kickoff").asc(nulls_last=True),
                 "home_team",
             )
         )
@@ -1847,10 +1868,7 @@ def spieltag(request):
     locked_match_ids = {
         match.id
         for match in matches
-        if (
-            match.has_result
-            or now >= match.kickoff
-        )
+        if match.is_locked_at(now)
     }
 
     has_live_matches = any(
@@ -2660,6 +2678,9 @@ def tabelle(request):
         )
         .first()
     )
+
+    if current_matchday is None:
+        current_matchday = _next_unscheduled_matchday(tournament)
 
     # Falls kein zukünftiges Spiel existiert,
     # wird der zuletzt begonnene Spieltag verwendet.
@@ -4869,7 +4890,8 @@ def bonus_tips(request):
                     Match.objects
                     .select_for_update()
                     .filter(
-                        tournament=locked_tournament
+                        tournament=locked_tournament,
+                        kickoff__isnull=False,
                     )
                     .order_by("kickoff")
                     .first()

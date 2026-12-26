@@ -32,6 +32,7 @@ def get_bonus_lock_time(
         Match.objects
         .filter(
             tournament=tournament,
+            kickoff__isnull=False,
         )
         .order_by("kickoff")
         .values_list(

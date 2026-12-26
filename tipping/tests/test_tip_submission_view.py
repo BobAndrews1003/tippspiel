@@ -5,6 +5,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from tipping.bonus_scoring import get_bonus_lock_time
 from tipping.models import (
     Group,
     GroupMembership,
@@ -118,3 +119,42 @@ class TipSubmissionViewTests(TestCase):
             f"{reverse('spieltag')}?tab=bonus",
             fetch_redirect_response=False,
         )
+
+    def test_unscheduled_round_is_visible_without_opening_predictions(self):
+        kickoff = timezone.now() - timedelta(days=1)
+        Match.objects.filter(pk=self.match.pk).update(kickoff=kickoff)
+        pending = Match.objects.create(
+            tournament=self.tournament,
+            home_team="Equipo C",
+            away_team="Equipo D",
+            matchday=2,
+        )
+        Match.objects.create(
+            tournament=self.tournament,
+            home_team="Equipo E",
+            away_team="Equipo F",
+            matchday=3,
+        )
+        self.assertEqual(get_bonus_lock_time(self.tournament), kickoff)
+        self.assertContains(self.client.get(reverse("dashboard")), "Horarios por confirmar")
+        for view in ("tippen", "spieltag"):
+            with self.subTest(view=view):
+                response = self.client.get(reverse(view))
+                self.assertEqual(response.context["matchday"], 2)
+                self.assertContains(response, "Horario por confirmar")
+
+        response = self.client.post(
+            f"{reverse('tippen')}?md=2",
+            {f"pred_home_{pending.pk}": "2", f"pred_away_{pending.pk}": "1"},
+            follow=True,
+        )
+        self.assertContains(response, "cuando se confirma el horario")
+        self.assertFalse(Prediction.objects.filter(match=pending).exists())
+
+        Match.objects.filter(pk=pending.pk).update(kickoff=timezone.now() + timedelta(days=1))
+        response = self.client.post(
+            f"{reverse('tippen')}?md=2",
+            {f"pred_home_{pending.pk}": "2", f"pred_away_{pending.pk}": "1"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Prediction.objects.filter(match=pending).exists())

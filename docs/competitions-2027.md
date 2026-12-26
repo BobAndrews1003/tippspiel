@@ -36,6 +36,29 @@ Alternativ erfolgt die Einrichtung vollständig im Admin:
 6. Spiele wie bisher importieren; jedes Spiel gehört weiterhin genau
    einem Turnier.
 
+## LigaPro-Spielplan importieren
+
+`ligapro_2027.csv` enthält die 240 Paarungen der regulären Saison sowie
+die veröffentlichten Anstoßzeiten der ersten Fecha in der Zeitzone von
+Ecuador. Weitere Spieltage erscheinen mit „Horario por confirmar“, bis
+im Spiel-Admin eine konkrete Anstoßzeit eingetragen wird. Erst dann wird
+die Tippabgabe für die betreffende Partie geöffnet.
+
+```bash
+python manage.py migrate
+python manage.py import_ligapro_2027
+python manage.py import_ligapro_2027 --apply
+```
+
+Der erste Importaufruf prüft die Datei und zeigt die geplanten Änderungen.
+Der zweite speichert sie in einer Transaktion. Bereits erfasste Anstoßzeiten
+bleiben erhalten. Der Import identifiziert den Wettbewerb über das Jahr
+`2027` und den Code `ligapro`.
+
+Quellen: [veröffentlichte Paarungen](https://www.primicias.ec/deportes/ligapro/ligapro-hizo-fixture-primera-fase-temporada-calendario-fecha-horario-139994/),
+[Vergleichskalender](https://elcrackdeportes.com/2026/12/ligapro-difunde-calendario-2027-ecuador-barcelona-ldu-idv/),
+[Anstoßzeiten der ersten Fecha](https://www.teleamazonas.com/deportes/futbol/ligapro/fechas-horario-fecha-1-ligapro-2027-136604/).
+
 ## Verhalten für Gruppen
 
 - Bei der Gruppenerstellung können ein oder mehrere Turniere derselben

@@ -199,6 +199,47 @@ class GroupSettingsForm(forms.ModelForm):
         return name
 
 
+class ScoringPresetRadioSelect(forms.RadioSelect):
+    """Expose the server-side preset values to the browser UI."""
+
+    def create_option(
+        self,
+        name,
+        value,
+        label,
+        selected,
+        index,
+        subindex=None,
+        attrs=None,
+    ):
+        option = super().create_option(
+            name,
+            value,
+            label,
+            selected,
+            index,
+            subindex=subindex,
+            attrs=attrs,
+        )
+        preset = SCORING_PRESETS.get(str(value))
+
+        if preset is not None:
+            _label, values = preset
+            option["attrs"]["data-scoring-values"] = ",".join(
+                str(points)
+                for points in (
+                    values.exact_points,
+                    values.goal_difference_points,
+                    values.tendency_points,
+                    values.incorrect_points,
+                )
+            )
+        elif str(value) == "custom":
+            option["attrs"]["data-scoring-custom"] = "true"
+
+        return option
+
+
 class GroupScoringSettingsForm(forms.ModelForm):
     preset = forms.ChoiceField(
         choices=(
@@ -209,9 +250,7 @@ class GroupScoringSettingsForm(forms.ModelForm):
             ),
             ("custom", "Personalizado"),
         ),
-        widget=forms.RadioSelect(
-            attrs={"class": "group-scoring-preset-list"}
-        ),
+        widget=ScoringPresetRadioSelect(),
         label="Modelo de puntuación",
     )
 

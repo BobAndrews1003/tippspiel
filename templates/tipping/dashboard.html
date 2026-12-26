@@ -79,7 +79,7 @@
             <div>
               <div class="dashboard-eyebrow">
 
-                {% if current_matchday_state == "upcoming" %}
+                {% if current_matchday_state == "upcoming" or current_matchday_state == "awaiting_kickoff" %}
                   Próxima fecha
 
                 {% elif current_matchday_state == "in_progress" %}
@@ -108,7 +108,11 @@
 
             {% else %}
               <span class="dashboard-status dashboard-status--neutral">
-                Cerrado
+                {% if current_matchday_state == "awaiting_kickoff" %}
+                  Horarios por confirmar
+                {% else %}
+                  Cerrado
+                {% endif %}
               </span>
             {% endif %}
           </div>
@@ -176,8 +180,11 @@
           {% else %}
 
             <p class="dashboard-action-message">
-              Los pronósticos de esta fecha ya están
-              cerrados.
+              {% if current_matchday_state == "awaiting_kickoff" %}
+                Los pronósticos se habilitarán cuando se confirmen los horarios.
+              {% else %}
+                Los pronósticos de esta fecha ya están cerrados.
+              {% endif %}
             </p>
 
             <a

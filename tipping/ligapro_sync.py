@@ -100,6 +100,10 @@ TEAM_ALIASES = {
         "Macará": "Macará",
         "Leones FC": "Leones",
         "Leones": "Leones",
+        "Atlético FC": "Atlético FC",
+        "Atlético Rojiblanco": "Atlético FC",
+        "9 de Octubre": "9 de Octubre",
+        "9 de Octubre FC": "9 de Octubre",
         "Libertad Fútbol Club": "Libertad FC",
         "Libertad FC": "Libertad FC",
         (
@@ -406,12 +410,6 @@ def fetch_ligapro_fixtures() -> list[LigaProFixture]:
     )
 
 
-def _local_match_date(match: Match) -> date:
-    return timezone.localtime(
-        match.kickoff
-    ).date()
-
-
 def _candidate_matches(
     fixture: LigaProFixture,
     matches: list[Match],
@@ -430,12 +428,14 @@ def _candidate_matches(
         )
     ]
 
-    if len(candidates) <= 1:
+    if len(candidates) <= 1 or any(
+        match.kickoff is None for match in candidates
+    ):
         return candidates
 
     distances = {
         match.id: abs(
-            (_local_match_date(match) - fixture.match_date).days
+            (timezone.localtime(match.kickoff).date() - fixture.match_date).days
         )
         for match in candidates
     }

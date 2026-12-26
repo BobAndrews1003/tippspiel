@@ -1,0 +1,14 @@
+# Direkte Laufzeitabhaengigkeiten. requirements.txt wird mit pip-compile
+# aus dieser Datei erzeugt und enthaelt den vollstaendig aufgeloesten Lock.
+Django==6.0.11
+dj-database-url==3.1.2
+django-allauth==65.22.1
+django-anymail==15.3
+django-storages[s3]==1.14.6
+gunicorn==25.1.0
+pillow==13.0.0
+psycopg[binary]==3.3.4
+python-dotenv==1.2.2
+redis==8.0.1
+requests==2.34.2
+whitenoise==6.11.0

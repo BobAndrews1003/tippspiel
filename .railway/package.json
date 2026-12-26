@@ -1,0 +1,15 @@
+{
+  "name": "puntero-railway-infrastructure",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "tsc --noEmit --project tsconfig.json"
+  },
+  "devDependencies": {
+    "railway": "3.16.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import secrets
 import warnings
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -1162,7 +1163,10 @@ class Match(models.Model):
         max_length=80,
     )
 
-    kickoff = models.DateTimeField()
+    kickoff = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
 
     # Spieltag beziehungsweise "Fecha" aus der CSV.
     matchday = models.PositiveSmallIntegerField(
@@ -1556,9 +1560,13 @@ class Match(models.Model):
 
     @property
     def is_locked(self) -> bool:
+        return self.is_locked_at(timezone.now())
+
+    def is_locked_at(self, at: datetime) -> bool:
         return (
             self.has_result
-            or timezone.now() >= self.kickoff
+            or self.is_live
+            or (self.kickoff is not None and at >= self.kickoff)
         )
 
 

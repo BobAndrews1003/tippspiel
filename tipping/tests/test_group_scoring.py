@@ -8,6 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from tipping.forms import GroupScoringSettingsForm
 from tipping.models import (
     Group,
     GroupMembership,
@@ -158,6 +159,62 @@ class GroupScoringSettingsTests(TestCase):
                 self.group.scoring_settings.incorrect_points,
             ),
             (5, 3, 1, 0),
+        )
+
+    def test_preset_values_are_exposed_to_the_browser_ui(self):
+        form = GroupScoringSettingsForm(
+            instance=self.group.scoring_settings,
+        )
+        preset_html = str(form["preset"])
+
+        self.assertIn(
+            'value="puntero"',
+            preset_html,
+        )
+        self.assertIn(
+            'data-scoring-values="4,3,2,0"',
+            preset_html,
+        )
+        self.assertIn(
+            'data-scoring-values="3,2,1,0"',
+            preset_html,
+        )
+        self.assertIn(
+            'data-scoring-values="5,3,1,0"',
+            preset_html,
+        )
+        self.assertIn(
+            'data-scoring-custom="true"',
+            preset_html,
+        )
+
+    def test_paid_owner_page_loads_interactive_scoring_ui(self):
+        self.enable_paid_plan(Group.Plan.CLUB)
+        self.client.force_login(self.owner)
+
+        response = self.client.get(
+            reverse(
+                "group_detail",
+                args=[self.group.id],
+            )
+        )
+
+        self.assertContains(
+            response,
+            'class="group-scoring-preset-option"',
+            count=4,
+        )
+        self.assertContains(
+            response,
+            'data-scoring-summary="exact_points"',
+        )
+        self.assertContains(
+            response,
+            'data-scoring-preview-status',
+        )
+        self.assertContains(
+            response,
+            'src="/static/group_scoring.js"',
         )
 
     def test_free_group_cannot_change_scoring(self):

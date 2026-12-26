@@ -7,27 +7,43 @@ PostgreSQL und Redis.
 
 ## Voraussetzungen
 
-- Python 3.13.5
+- Python 3.13.18
 - Git
-- Für die Produktion: PostgreSQL, Redis und ein SMTP-Konto
+- Für Railway-IaC: Node.js 22 und Railway CLI 5.42.1 oder neuer
+- Für die Produktion: PostgreSQL, Redis und ein Resend-API-Key
 
-Die Python-Version ist in `.python-version` festgelegt. Alle direkten
-Python-Abhängigkeiten sind mit exakten Versionen in `requirements.txt`
-fixiert.
+Die Python-Version ist in `.python-version` festgelegt. Die direkten
+Python-Abhängigkeiten stehen mit exakten Versionen in `requirements.in`.
+Der daraus erzeugte, gehashte Lock befindet sich in `requirements.txt`.
 
 ## Lokale Einrichtung
 
 ```sh
 git clone <REPOSITORY-URL>
 cd tippspiel
-python3.13 -m venv .venv
+python --version  # Erwartet: Python 3.13.18
+python -m venv .venv
 . .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+python -m pip install --upgrade pip==26.3
+python -m pip install --require-hashes -r requirements.txt
+npm --prefix .railway ci
 cp .env.example .env
 python manage.py migrate
 python manage.py createsuperuser
 python manage.py runserver
+```
+
+Wenn direkte Python-Abhängigkeiten geändert werden, wird der Lock mit
+`pip-tools` neu erzeugt:
+
+```sh
+python -m pip install pip-tools==7.7.0
+python -m piptools compile \
+  --upgrade \
+  --strip-extras \
+  --generate-hashes \
+  --output-file=requirements.txt \
+  requirements.in
 ```
 
 Die lokale `.env` wird automatisch geladen und nicht versioniert.
@@ -79,61 +95,83 @@ Die dauerhafte Speicherung von Gruppenlogos und Titelbildern in einem
 privaten Railway-Bucket ist in
 [`docs/media-storage.md`](docs/media-storage.md) beschrieben.
 
+Der vollständige erstmalige Railway-Ablauf ist in
+[`docs/railway-deployment.md`](docs/railway-deployment.md) beschrieben.
+
 ## Produktionsarchitektur auf Railway
 
-In einem Railway-Projekt werden vier Services angelegt:
+Die projektweite Infrastruktur ist in
+[`.railway/railway.ts`](.railway/railway.ts) definiert. Die Datei wird
+mit `railway config plan` geprüft und mit `railway config apply`
+angewendet. Die alten servicebezogenen `railway.json`-Dateien werden
+nicht mehr verwendet.
+
+In einem Railway-Projekt werden fünf Ressourcen angelegt:
 
 1. `web`: öffentlich erreichbare Django-Anwendung
 2. `standing-worker`: privater Hintergrundprozess
 3. `Postgres`: gemeinsame Produktionsdatenbank
 4. `Redis`: gemeinsamer Cache und Grundlage der Auth-Rate-Limits
+5. `puntero-media`: privater Bucket für Logos und Titelbilder
 
 Web und Worker verwenden dasselbe Repository und denselben Commit.
 Nur der Webservice erhält eine öffentliche Domain.
 
-### 1. Webservice konfigurieren
+### 1. Infrastruktur anlegen
 
-Repository mit dem Service verbinden und als Config-as-Code-Pfad
-`/railway.web.json` einstellen. Diese Konfiguration führt vor jedem
-Deployment den Django-Produktionscheck aus, wendet Migrationen an und
-prüft anschließend den LigaPro-Spielplan:
+Nach `railway login` wird ein leeres Projekt verbunden und der Plan
+kontrolliert angewendet:
+
+```sh
+railway init
+railway config plan
+railway config apply
+```
+
+Die IaC-Konfiguration verbindet Web und Worker mit demselben Repository
+und Branch. Sie führt vor jedem Web-Deployment den
+Django-Produktionscheck aus, wendet Migrationen an und prüft anschließend
+den LigaPro-Spielplan:
 
 ```sh
 python manage.py check --deploy --fail-level ERROR
 python manage.py migrate --noinput
-python manage.py bootstrap_ligapro
+python manage.py import_ligapro_2027 --apply
 ```
 
-Bei einer leeren Datenbank importiert der letzte Befehl die reguläre
-Saison und alle drei Finalphasen aus den versionierten CSV-Dateien. Bei
-späteren Deployments validiert er die vorhandenen 312 Spiele, ohne sie
-erneut anzulegen. Ein unvollständiger oder widersprüchlicher Bestand
-stoppt das Deployment. Danach sammelt `bin/start_web.sh` die statischen
+Bei einer leeren Datenbank importiert der letzte Befehl die 240 Partien
+der regulären Saison 2027 aus `ligapro_2027.csv`. Bei späteren Deployments
+prüft er die Paarungen und ergänzt fehlende Spiele; bereits eingetragene
+Anstoßzeiten bleiben erhalten. Ein widersprüchlicher Bestand stoppt das
+Deployment. Danach sammelt `bin/start_web.sh` die statischen
 Dateien und startet Gunicorn auf Railways `PORT`.
 
 Railway gibt den neuen Deployment-Traffic erst frei, wenn `/health/`
 HTTP 200 liefert. Der Healthcheck prüft Webprozess, PostgreSQL und Redis,
 ohne interne Fehlerdetails nach außen zu geben.
 
-### 2. Worker konfigurieren
+### 2. Worker
 
-Einen zweiten Service aus demselben Repository anlegen und als
-Config-as-Code-Pfad `/railway.worker.json` einstellen. Der Worker startet
-mit `bin/start_standing_worker.sh` und wartet, bis die Webmigration das
-Datenbankschema aktualisiert hat.
+Die IaC-Konfiguration startet den zweiten Service mit
+`bin/start_standing_worker.sh`. Der Worker wartet, bis die Webmigration
+das Datenbankschema aktualisiert hat.
 
 Migrationen dürfen nicht zusätzlich im Worker als Pre-Deploy-Befehl
 konfiguriert werden. Dadurch werden parallele Migrationsläufe vermieden.
 
 ### 3. Gemeinsame Produktionsvariablen
 
-Die folgenden Variablen müssen im Web- und Worker-Service gesetzt sein:
+Nicht geheime Werte und Ressourcenreferenzen werden durch
+`.railway/railway.ts` gesetzt. Nur folgende Shared Variables werden im
+Railway-Dashboard gepflegt: `SECRET_KEY`, `ALLOWED_HOSTS`,
+`CSRF_TRUSTED_ORIGINS`, `PUBLIC_BASE_URL`, `RESEND_API_KEY` und
+`DEFAULT_FROM_EMAIL`. Die resultierende Konfiguration enthält:
 
 | Variable | Beispiel oder Bedeutung |
 | --- | --- |
 | `DEBUG` | `0` |
 | `SECRET_KEY` | mindestens 50 zufällige Zeichen |
-| `ALLOWED_HOSTS` | `app.example.com` |
+| `ALLOWED_HOSTS` | `app.example.com,healthcheck.railway.app` |
 | `CSRF_TRUSTED_ORIGINS` | `https://app.example.com` |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
 | `DATABASE_SSL_REQUIRED` | `1` |
@@ -143,12 +181,8 @@ Die folgenden Variablen müssen im Web- und Worker-Service gesetzt sein:
 | `ACCOUNT_EMAIL_VERIFICATION` | `mandatory` |
 | `ACCOUNT_EMAIL_NOTIFICATIONS` | `1` |
 | `DEFAULT_FROM_EMAIL` | zum Beispiel `Puntero <noreply@example.com>` |
-| `EMAIL_HOST` | SMTP-Hostname |
-| `EMAIL_PORT` | normalerweise `587` |
-| `EMAIL_HOST_USER` | SMTP-Benutzer |
-| `EMAIL_HOST_PASSWORD` | SMTP-Passwort |
-| `EMAIL_USE_TLS` | normalerweise `1` |
-| `EMAIL_USE_SSL` | normalerweise `0` |
+| `EMAIL_BACKEND` | `anymail.backends.resend.EmailBackend` |
+| `RESEND_API_KEY` | Resend-API-Key mit Sendeberechtigung |
 | `PUBLIC_BASE_URL` | öffentliche HTTPS-Adresse, zum Beispiel `https://app.example.com` |
 | `TIP_REMINDERS_ENABLED` | `1`, sobald der automatische Versand freigegeben ist |
 | `ACCOUNT_RETENTION_NOTICES_ENABLED` | zunächst `0`; erst nach geprüftem Testversand auf `1` setzen |
@@ -165,23 +199,22 @@ Nur der Webservice benötigt zusätzlich:
 | `WEB_CONCURRENCY` | `2` |
 | `GUNICORN_TIMEOUT` | `30` |
 
-Sobald Club-Gruppen Logos oder Titelbilder produktiv hochladen dürfen,
-benötigt nur der Webservice zusätzlich:
+Der Webservice erhält durch IaC zusätzlich:
 
 | Variable | Bedeutung |
 | --- | --- |
 | `MEDIA_STORAGE_BACKEND` | `s3` |
-| `MEDIA_S3_BUCKET_NAME` | Referenz auf `${{Bucket.BUCKET}}` |
-| `MEDIA_S3_ACCESS_KEY_ID` | Referenz auf `${{Bucket.ACCESS_KEY_ID}}` |
-| `MEDIA_S3_SECRET_ACCESS_KEY` | Referenz auf `${{Bucket.SECRET_ACCESS_KEY}}` |
-| `MEDIA_S3_REGION_NAME` | Referenz auf `${{Bucket.REGION}}` |
-| `MEDIA_S3_ENDPOINT_URL` | Referenz auf `${{Bucket.ENDPOINT}}` |
+| `MEDIA_S3_BUCKET_NAME` | Referenz auf `puntero-media.BUCKET` |
+| `MEDIA_S3_ACCESS_KEY_ID` | Referenz auf `puntero-media.ACCESS_KEY_ID` |
+| `MEDIA_S3_SECRET_ACCESS_KEY` | Referenz auf `puntero-media.SECRET_ACCESS_KEY` |
+| `MEDIA_S3_REGION_NAME` | Referenz auf `puntero-media.REGION` |
+| `MEDIA_S3_ENDPOINT_URL` | Referenz auf `puntero-media.ENDPOINT` |
 | `MEDIA_S3_ADDRESSING_STYLE` | laut Bucket-Credentials `virtual` oder `path` |
 | `MEDIA_S3_QUERYSTRING_EXPIRE` | Gültigkeit signierter Bild-URLs in Sekunden, Standard `3600` |
 
 Die vollständige Einrichtung und der Verbindungstest stehen in
-[`docs/media-storage.md`](docs/media-storage.md). Für den Bucket-Namen
-muss Railways `BUCKET` und nicht `RAILWAY_BUCKET_NAME` verwendet werden.
+[`docs/media-storage.md`](docs/media-storage.md). Die Zugangsdaten werden
+von Railway referenziert und nicht in Git gespeichert.
 
 Optionale Worker-Anpassungen:
 
@@ -257,14 +290,16 @@ keine juristische Beratung.
 ## Deployment-Ablauf
 
 1. Release-Prüfung mit `bin/check_release.sh` ausführen.
-2. Geprüften Commit in das mit Railway verbundene Repository pushen.
-3. Web-Pre-Deploy-Logs kontrollieren: Migrationen müssen erfolgreich
+2. `railway config plan` prüfen und beabsichtigte Änderungen mit
+   `railway config apply` anwenden.
+3. Geprüften Commit in das mit Railway verbundene Repository pushen.
+4. Web-Pre-Deploy-Logs kontrollieren: Migrationen müssen erfolgreich
    abgeschlossen sein.
-4. Web-Start und erfolgreichen `/health/`-Check kontrollieren.
-5. Worker-Logs kontrollieren: Schema aktuell, Worker gestartet.
-6. Bei aktiviertem S3-Speicher `python manage.py check_media_storage`
+5. Web-Start und erfolgreichen `/health/`-Check kontrollieren.
+6. Worker-Logs kontrollieren: Schema aktuell, Worker gestartet.
+7. `python manage.py check_media_storage`
    einmal in der Webservice-Shell erfolgreich ausführen.
-7. Einen Smoke-Test durchführen: Login, Gruppe, Tippabgabe, Tabelle und
+8. Einen Smoke-Test durchführen: Login, Gruppe, Tippabgabe, Tabelle und
    bei Club-Gruppen Bild-Upload.
 
 Ein fehlgeschlagener Pre-Deploy-Befehl verhindert die Freigabe des neuen
@@ -273,9 +308,10 @@ wenn sein Prozess beendet wird.
 
 ## Betrieb
 
-### LigaPro-Spielplan und Live-Scoring
+### Historischer LigaPro-Spielplan und Live-Scoring
 
-Eine leere Datenbank erhält den vollständigen Ausgangsspielplan mit:
+Der historische Spielplan für 2026 kann bei Bedarf separat eingerichtet
+werden:
 
 ```sh
 python manage.py bootstrap_ligapro
@@ -286,8 +322,10 @@ Der Befehl ist wiederholbar und erzeugt keine Duplikate. Er erwartet
 Er lädt bewusst keine externen Daten; dadurch hängt ein Deployment
 nicht von der Erreichbarkeit der LigaPro-Seite ab.
 
-Vor der ersten Aktivierung wird die öffentliche LigaPro-Quelle ohne
-Schreibzugriff geprüft:
+Der 2027-Spielplan wird separat importiert und im
+Abschnitt zur Railway-Einrichtung beschrieben. Vor der Aktivierung des
+Live-Abgleichs wird die Quelle für die gewünschte Saison ohne Schreibzugriff
+geprüft:
 
 ```sh
 python manage.py sync_ligapro
@@ -344,7 +382,7 @@ python manage.py send_tip_reminders --dry-run
 
 Danach werden `PUBLIC_BASE_URL` auf die öffentliche HTTPS-Adresse und
 `TIP_REMINDERS_ENABLED=1` im Worker gesetzt. Der Versand verwendet die
-oben konfigurierte SMTP-Verbindung. Zum kontrollierten Einzeltest kann
+oben konfigurierte Resend-API. Zum kontrollierten Einzeltest kann
 der Befehl auch einmal manuell ausgeführt werden:
 
 ```sh
@@ -412,7 +450,7 @@ verschoben. Ein erfolgreicher Login beendet den Warnzyklus sofort.
 Wenn der globale Schalter aktiviert ist, übernimmt der vorhandene
 `standing-worker` die Prüfung einmal täglich. Es ist dafür kein weiterer
 Railway-Service erforderlich. Vor der Aktivierung müssen beide
-E-Mail-Stufen mit dem Produktions-SMTP-Konto getestet werden. Die spätere
+E-Mail-Stufen mit dem konfigurierten Absender getestet werden. Die spätere
 Kontolöschung selbst bleibt gesperrt, bis sie zusätzlich an zwei
 erfolgreich versendete Warnungen gekoppelt und separat geprüft wurde.
 
@@ -455,6 +493,6 @@ vorher getesteten Backup wiederhergestellt.
 ## Wichtige Referenzen
 
 - [Railway: Django bereitstellen](https://docs.railway.com/guides/django)
-- [Railway: Config as Code](https://docs.railway.com/config-as-code)
+- [Railway: Infrastructure as Code](https://docs.railway.com/infrastructure-as-code)
 - [Railway: Pre-Deploy Commands](https://docs.railway.com/deployments/pre-deploy-command)
 - [Railpack: Python](https://railpack.com/languages/python)
