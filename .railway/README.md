@@ -2,8 +2,8 @@
 
 Punteros Railway-Projekt wird mit
 [`railway.ts`](railway.ts) beschrieben. Die Datei legt Webservice,
-Standing-Worker, PostgreSQL, Redis und den privaten Medien-Bucket in der
-US-East-Region an. Sie enthält keine Secret-Werte.
+Standing-Worker, PostgreSQL und Redis in US West sowie den privaten
+Medien-Bucket in US East an. Sie enthält keine Secret-Werte.
 
 ## Lokale Vorbereitung
 

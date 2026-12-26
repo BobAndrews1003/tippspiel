@@ -82,10 +82,11 @@ Der Plan darf ausschließlich folgende neuen Ressourcen enthalten:
 - `Redis`,
 - `puntero-media`.
 
-Die Anwendung und die zustandsbehafteten Ressourcen liegen in US East
-(Virginia beziehungsweise `iad`). Der Bucket-Standort kann nach seiner
-Erstellung nicht geändert werden. Zeigt der Plan Löschungen oder andere
-unerwartete Änderungen, wird er nicht angewendet.
+Web, Worker, PostgreSQL und Redis laufen gemeinsam in US West
+(`us-west2`). Der Medien-Bucket liegt in US East (`iad`). Der
+Bucket-Standort kann nach seiner Erstellung nicht geändert werden.
+Zeigt der Plan Löschungen oder andere unerwartete Änderungen, wird er
+nicht angewendet.
 
 ## 5. Ressourcen anlegen
 

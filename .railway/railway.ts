@@ -10,7 +10,7 @@ import {
   type VariableValue,
 } from "railway/iac";
 
-const APP_REGION = "us-east4-eqdc4a";
+const APP_REGION = "us-west2";
 const BUCKET_REGION = "iad";
 const REPOSITORY = "BobAndrews1003/tippspiel";
 const DEPLOY_BRANCH = "release/readiness-audit";
@@ -63,6 +63,7 @@ export default defineRailway((ctx) => {
 
   const web = service("web", {
     source,
+    replicas: { [APP_REGION]: 1 },
     build: {
       builder: "RAILPACK",
     },
@@ -78,7 +79,6 @@ export default defineRailway((ctx) => {
       healthcheckPath: "/health/",
       healthcheckTimeout: 300,
       restartPolicyType: "ALWAYS",
-      region: APP_REGION,
     },
     env: {
       ...commonVariables,
@@ -100,13 +100,13 @@ export default defineRailway((ctx) => {
 
   const worker = service("standing-worker", {
     source,
+    replicas: { [APP_REGION]: 1 },
     build: {
       builder: "RAILPACK",
     },
     deploy: {
       startCommand: "bin/start_standing_worker.sh",
       restartPolicyType: "ALWAYS",
-      region: APP_REGION,
     },
     env: {
       ...commonVariables,
