@@ -69,9 +69,11 @@ export default defineRailway((ctx) => {
     deploy: {
       startCommand: "bin/start_web.sh",
       preDeployCommand: [
-        "python manage.py check --deploy --fail-level ERROR",
-        "python manage.py migrate --noinput",
-        "python manage.py import_ligapro_2027 --apply",
+        [
+          "python manage.py check --deploy --fail-level ERROR",
+          "python manage.py migrate --noinput",
+          "python manage.py import_ligapro_2027 --apply",
+        ].join(" && "),
       ],
       healthcheckPath: "/health/",
       healthcheckTimeout: 300,
