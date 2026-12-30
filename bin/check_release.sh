@@ -59,11 +59,27 @@ echo "Prüfe Django-Konfiguration ..."
 echo "Prüfe fehlende Migrationen ..."
 "$RELEASE_PYTHON" manage.py makemigrations --check --dry-run
 
-echo "Prüfe statische Dateien ..."
-"$RELEASE_PYTHON" manage.py collectstatic \
-    --noinput \
-    --dry-run \
-    --verbosity 0
+echo "Prüfe statische Dateien mit dem Produktions-Manifest ..."
+RELEASE_STATIC_DIR="$(mktemp -d)"
+trap 'rm -rf -- "$RELEASE_STATIC_DIR"' EXIT
+trap 'exit 1' HUP INT TERM
+DJANGO_SETTINGS_MODULE=tippspiel.settings "$RELEASE_PYTHON" - "$RELEASE_STATIC_DIR" <<'PYTHON'
+import sys
+
+import django
+from django.conf import settings
+from django.core.management import call_command
+
+settings.STATIC_ROOT = sys.argv[1]
+settings.STORAGES = {
+    **settings.STORAGES,
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
+django.setup()
+call_command("collectstatic", interactive=False, verbosity=0)
+PYTHON
 
 echo "Führe Tests aus ..."
 "$RELEASE_PYTHON" manage.py test tipping.tests
