@@ -123,7 +123,9 @@ def _build_sections(
                     )
                 ),
                 "matches": matches,
-                "tip_url": _absolute_url(match_tip_url(membership.group_id, matches[0])),
+                "tip_url": _absolute_url(
+                    match_tip_url(membership.group_id, matches[0].tournament_id, matchday)
+                ),
             }
         )
 

@@ -100,6 +100,16 @@ urlpatterns = [
         name="group_detail",
     ),
     path(
+        "groups/<int:group_id>/pronosticos-delegados/",
+        views.group_delegate_prediction,
+        name="group_delegate_prediction",
+    ),
+    path(
+        "groups/<int:group_id>/historial-pronosticos/",
+        views.group_prediction_history,
+        name="group_prediction_history",
+    ),
+    path(
         "groups/<int:group_id>/nueva-temporada/",
         views.start_group_season,
         name="start_group_season",

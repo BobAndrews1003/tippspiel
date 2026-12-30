@@ -2036,6 +2036,44 @@ class Prediction(models.Model):
         )
 
 
+class DelegatedPredictionChange(models.Model):
+    actor = models.ForeignKey(
+        GroupMembership,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="recorded_prediction_changes",
+    )
+    participant = models.ForeignKey(
+        GroupMembership,
+        on_delete=models.CASCADE,
+        related_name="delegated_prediction_changes",
+    )
+    match = models.ForeignKey(
+        Match,
+        on_delete=models.CASCADE,
+        related_name="delegated_prediction_changes",
+    )
+    previous_home = models.PositiveSmallIntegerField(null=True, blank=True)
+    previous_away = models.PositiveSmallIntegerField(null=True, blank=True)
+    new_home = models.PositiveSmallIntegerField()
+    new_away = models.PositiveSmallIntegerField()
+    entered_after_deadline = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+
+    @property
+    def previous_score(self):
+        if self.previous_home is None:
+            return "—"
+        return f"{self.previous_home}:{self.previous_away}"
+
+    @property
+    def new_score(self):
+        return f"{self.new_home}:{self.new_away}"
+
+
 # ============================================================
 # BonusPrediction
 # ============================================================

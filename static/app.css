@@ -1792,6 +1792,21 @@ tr.me td.sticky-right{ background: rgba(78,161,255,.16); }
   overflow-wrap: anywhere;
 }
 
+.group-prediction-actions{
+  margin-block-start: 12px;
+}
+
+.delegated-prediction-form .delegated-prediction-confirm{
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.delegated-prediction-form input[type="checkbox"]{
+  width: auto;
+  flex-shrink: 0;
+}
+
 .puntero-table-page .standings-summary table{
   width: 100%;
   min-width: 0;
@@ -5688,7 +5703,7 @@ body.app-message-is-open{
 
 .dashboard-performance-row {
   display: grid;
-  grid-template-columns: 82px minmax(100px, 1fr) 58px;
+  grid-template-columns: minmax(0, 1fr) minmax(60px, 1.2fr) 58px;
   align-items: center;
   gap: 14px;
 }
@@ -5697,7 +5712,12 @@ body.app-message-is-open{
   color: var(--muted);
   font-size: 0.86rem;
   font-weight: 700;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-performance-label small {
+  display: block;
+  font-weight: normal;
 }
 
 .dashboard-performance-track {
@@ -5806,7 +5826,7 @@ body.app-message-is-open{
 
 @media (max-width: 720px) {
   .dashboard-performance-row {
-    grid-template-columns: 72px minmax(80px, 1fr) 52px;
+    grid-template-columns: minmax(0, 1fr) minmax(42px, 1fr) 52px;
     gap: 10px;
   }
 

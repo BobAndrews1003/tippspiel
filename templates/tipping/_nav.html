@@ -145,6 +145,14 @@
               Tabla general
             </a>
 
+            <a
+              href="{% url 'group_prediction_history' group.id %}"
+              class="nav-link{% if request.resolver_match.url_name == 'group_prediction_history' %} active{% endif %}"
+              {% if request.resolver_match.url_name == 'group_prediction_history' %}aria-current="page"{% endif %}
+            >
+              Log
+            </a>
+
             {% if advanced_group_stats_available %}
               <a
                 href="{% url 'advanced_group_stats' group.id %}"

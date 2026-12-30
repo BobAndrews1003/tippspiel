@@ -171,7 +171,7 @@ def process_prediction_change(
 
     prediction = (
         Prediction.objects
-        .select_for_update()
+        .select_for_update(of=("self",))
         .select_related(
             "match",
             "group__scoring_settings",

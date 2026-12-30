@@ -1,0 +1,78 @@
+{% extends "tipping/base.html" %}
+
+{% block title %}Log · {{ group.name }}{% endblock %}
+
+{% block content %}
+  <div class="container">
+    {% if group.archived_at %}
+      <a class="group-detail-back" href="{% url 'my_groups' %}">← Volver a mis grupos</a>
+    {% else %}
+      <a class="group-detail-back" href="{% url 'group_detail' group.id %}#participantes">← Volver a {{ group.name }}</a>
+    {% endif %}
+
+    <section class="card">
+      <div class="header-flex">
+        <h1>Log</h1>
+        {% if can_delegate %}
+          <a class="btn" href="{% url 'group_delegate_prediction' group.id %}">Registrar por un participante</a>
+        {% endif %}
+      </div>
+      <p class="muted">El Log muestra los pronósticos registrados por administradores. Los marcadores se revelan con el pronóstico del partido.</p>
+
+      {% if page_obj %}
+        <div class="tablewrap-modern" tabindex="0" role="region" aria-label="Historial de cambios">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Fecha y hora</th>
+                <th scope="col">Registrado por</th>
+                <th scope="col">Participante</th>
+                <th scope="col">Partido</th>
+                <th scope="col">Antes</th>
+                <th scope="col">Después</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for change in page_obj %}
+                <tr>
+                  <td>
+                    <time datetime="{{ change.created_at|date:'c' }}">{{ change.created_at|date:"d/m/Y · H:i" }}</time>
+                    {% if change.entered_after_deadline %}
+                      <div class="muted small">Fuera de plazo</div>
+                    {% endif %}
+                  </td>
+                  <td>{{ change.actor.user.username|default:"Exadministrador" }}</td>
+                  <td>{{ change.participant.user.username|default:"Participante" }}</td>
+                  <td>
+                    {{ change.match.home_team }} – {{ change.match.away_team }}
+                    <div class="muted small">{{ change.match.tournament.name }}</div>
+                  </td>
+                  {% if change.show_scores %}
+                    <td>{{ change.previous_score }}</td>
+                    <td>{{ change.new_score }}</td>
+                  {% else %}
+                    <td colspan="2" class="muted">Oculto hasta que se revele</td>
+                  {% endif %}
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        {% if page_obj.has_other_pages %}
+          <nav class="pagination" aria-label="Páginas del historial">
+            {% if page_obj.has_previous %}
+              <a class="btn small" href="?page={{ page_obj.previous_page_number }}" rel="prev">Anterior</a>
+            {% endif %}
+            <span class="pagination-status">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
+            {% if page_obj.has_next %}
+              <a class="btn small" href="?page={{ page_obj.next_page_number }}" rel="next">Siguiente</a>
+            {% endif %}
+          </nav>
+        {% endif %}
+      {% else %}
+        <p>Todavía no hay registros de administradores.</p>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

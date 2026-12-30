@@ -20,7 +20,7 @@
 
         <div>
           <div class="tip-entry-eyebrow">
-            {{ group.name }} · {{ tournament.name }}
+            {{ group.name }}{% if matchday %} · {{ tournament.name }}{% endif %}
           </div>
 
           {% if matchday %}
@@ -52,9 +52,9 @@
             {% endif %}
 
             {% if matchday %}
-              {% if prev_md %}
+              {% if prev_round_url %}
                 <a
-                  href="{{ tip_url }}?competition={{ tournament.id }}&md={{ prev_md }}"
+                  href="{{ prev_round_url }}"
                   class="btn small"
                   aria-label="Fecha anterior"
                 >
@@ -69,9 +69,9 @@
                 </span>
               {% endif %}
 
-              {% if next_md %}
+              {% if next_round_url %}
                 <a
-                  href="{{ tip_url }}?competition={{ tournament.id }}&md={{ next_md }}"
+                  href="{{ next_round_url }}"
                   class="btn small"
                   aria-label="Fecha siguiente"
                 >
@@ -93,9 +93,6 @@
       </div>
     </section>
 
-    {% include "tipping/_competition_switcher.html" with competition_route="group_tip_redirect" competition_group_id=group.id %}
-
-
     <!-- =====================================================
          TIPPS
          ===================================================== -->
@@ -104,7 +101,7 @@
 
       <form
         method="post"
-        action="{{ tip_url }}?competition={{ tournament.id }}&amp;md={{ matchday }}"
+        action="{{ round_url }}"
         class="tip-entry-form"
       >
         {% csrf_token %}
@@ -292,8 +289,8 @@
         </strong>
 
         <p class="muted">
-          Los partidos aparecerán aquí cuando sean agregados
-          al torneo.
+          Los partidos aparecerán aquí cuando se publiquen en las
+          competiciones del grupo.
         </p>
       </section>
 

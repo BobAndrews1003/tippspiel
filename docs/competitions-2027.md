@@ -68,10 +68,13 @@ Quellen: [veröffentlichte Paarungen](https://www.primicias.ec/deportes/ligapro/
   Wettbewerb.
 - Nach dem ersten vollständigen Tipp wird die Auswahl des betreffenden
   Wettbewerbs gesperrt.
-- `Pronosticar`, `En vivo` und die Spieltagsspalten lassen sich über
-  einen Wettbewerbsumschalter wechseln.
-- Die Gesamtpunkte und Spieltagssiege werden über alle ausgewählten
-  Wettbewerbe gemeinsam geführt.
+- Das Dashboard zeigt Termine, Tippfortschritt und die Gesamtwertung über
+  alle ausgewählten Wettbewerbe.
+- `Pronosticar` öffnet den Spieltag mit dem frühesten noch tippbaren
+  Anstoß. Über die Pfeile lassen sich auch die Spieltage der anderen
+  gewählten Wettbewerbe öffnen.
+- In `En vivo` und den Spieltagsspalten bleibt die gezielte Auswahl eines
+  Wettbewerbs möglich. Gesamtrang und Spieltagssiege sind kombiniert.
 
 ## Bestehende Daten
 

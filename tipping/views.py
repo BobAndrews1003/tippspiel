@@ -17,11 +17,11 @@ from django.core.exceptions import ValidationError
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth import logout
-from django.db.models import Case, F, IntegerField, OuterRef, Subquery, When, Window
+from django.db.models import Case, F, IntegerField, Max, OuterRef, Subquery, When, Window
 from django.db.models import CharField, Q, Value
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
-from django.db.models import Count
+from django.db.models import Count, Exists, Min
 from django.db.models.functions import Cast, Coalesce, Concat, Lower, NullIf, Rank
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -33,6 +33,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 
 from .forms import (
     BonusPredictionForm,
+    DelegatedPredictionForm,
     DeleteAccountForm,
     GroupBrandingForm,
     GroupCreateForm,
@@ -70,6 +71,7 @@ from .signal_control import (
 
 from .models import (
     BonusPrediction,
+    DelegatedPredictionChange,
     Group,
     GroupBranding,
     GroupMembership,
@@ -78,14 +80,17 @@ from .models import (
     Match,
     MatchdayScore,
     MAX_GOALS,
+    MAX_MATCHDAY,
     Prediction,
     Tournament,
     UserProfile,
 )
 
+from .pending_predictions import match_tip_url, open_matches
 from .scoring import prediction_score_category
 from .tournament_stages import (
     build_matchday_metadata,
+    matchday_label_for_match,
     stage_label_for_match,
 )
 
@@ -641,18 +646,38 @@ def _get_selected_matchday(request, tournament, now, *, prefer_live=False):
     return fixtures.order_by("-matchday").values_list("matchday", flat=True).first()
 
 
+def _unscheduled_matches(tournament_ids):
+    return Match.objects.filter(
+        tournament_id__in=tournament_ids,
+        kickoff__isnull=True,
+        home_score__isnull=True,
+        matchday__isnull=False,
+    ).exclude(source_status__in=Match.BLOCKED_TIP_STATUSES)
+
+
 def _next_unscheduled_matchday(tournament):
     return (
-        Match.objects.filter(
-            tournament=tournament,
-            kickoff__isnull=True,
-            home_score__isnull=True,
-            matchday__isnull=False,
-        )
-        .exclude(source_status__in=Match.BLOCKED_TIP_STATUSES)
+        _unscheduled_matches([tournament.id])
         .order_by("matchday")
         .values_list("matchday", flat=True)
         .first()
+    )
+
+
+def _tip_rounds(tournament_ids, now):
+    open_match_ids = open_matches(now).filter(tournament_id__in=tournament_ids).values("pk")
+    return list(
+        Match.objects.filter(tournament_id__in=tournament_ids, matchday__isnull=False)
+        .values_list("tournament_id", "matchday")
+        .annotate(
+            first_kickoff=Min("kickoff"),
+            next_kickoff=Min("kickoff", filter=Q(pk__in=open_match_ids)),
+        )
+        .order_by(
+            Coalesce("next_kickoff", "first_kickoff").asc(nulls_last=True),
+            "tournament_id",
+            "matchday",
+        )
     )
 
 
@@ -686,183 +711,43 @@ def dashboard(request):
         return redirect("join_group")
 
     group = membership.group
-    tournament, group_tournaments = (
-        _selected_group_tournament(request, group)
-    )
+    tournaments = {tournament.id: tournament for tournament in _group_tournament_choices(group)}
     now = timezone.now()
+    participant_count = GroupMembership.objects.filter(group=group).count()
 
-    # --------------------------------------------------------------
-    # Teilnehmerzahl der aktiven Gruppe
-    #
-    # Es werden nicht mehr alle Mitgliedschaften und Nutzer
-    # für das Dashboard geladen.
-    # --------------------------------------------------------------
-
-    participant_count = (
-        GroupMembership.objects
-        .filter(
-            group=group,
-        )
-        .count()
+    upcoming = open_matches(now).filter(tournament_id__in=tournaments)
+    complete_prediction = Prediction.objects.filter(
+        group=group,
+        user=request.user,
+        match_id=OuterRef("pk"),
+        pred_home__isnull=False,
+        pred_away__isnull=False,
     )
-
-    # --------------------------------------------------------------
-    # Aktuellen beziehungsweise nächsten Spieltag bestimmen
-    # --------------------------------------------------------------
-
-    current_matchday = _get_selected_matchday(
-        request,
-        tournament,
-        now,
+    prediction_progress = upcoming.aggregate(
+        total=Count("pk"),
+        completed=Count("pk", filter=Exists(complete_prediction)),
     )
-
-    current_matches = []
-
-    if current_matchday is not None:
-        current_matches = list(
-            Match.objects
-            .filter(
-                tournament=tournament,
-                matchday=current_matchday,
-            )
-            .select_related("stage")
-            .order_by(
-                "stage__sort_order",
-                F("kickoff").asc(nulls_last=True),
-                "home_team",
-            )
-        )
-
-    # --------------------------------------------------------------
-    # Bereits vollständig abgegebene eigene Tipps
-    #
-    # Wir laden keine vollständigen Prediction-Objekte mehr,
-    # sondern nur die IDs der Spiele mit einem vollständigen Tipp.
-    # --------------------------------------------------------------
-
-    completed_prediction_match_ids = set(
-        Prediction.objects
-        .filter(
-            group=group,
-            user=request.user,
-            match__in=current_matches,
-            pred_home__isnull=False,
-            pred_away__isnull=False,
-        )
-        .values_list(
-            "match_id",
-            flat=True,
-        )
+    next_match = (
+        upcoming.select_related("tournament", "stage")
+        .order_by("kickoff", "tournament_id", "matchday", "pk")
+        .first()
     )
+    awaiting_kickoff = next_match is None and _unscheduled_matches(tournaments).exists()
 
-    open_matches = [
-        match
-        for match in current_matches
-        if match.kickoff is not None and not match.is_locked_at(now)
-    ]
-
-    locked_matches = [
-        match
-        for match in current_matches
-        if match.is_locked_at(now)
-    ]
-
-    has_open_matches = bool(
-        open_matches
-    )
-
-    missing_predictions = sum(
-        1
-        for match in open_matches
-        if (
-            match.id
-            not in completed_prediction_match_ids
-        )
-    )
-
-    completed_open_predictions = (
-        len(open_matches)
-        - missing_predictions
-    )
-
-    next_deadline = min(
-        (
-            match.kickoff
-            for match in open_matches
-        ),
-        default=None,
-    )
-
-    if not current_matches:
-        current_matchday_state = "empty"
-
-    elif open_matches and locked_matches:
-        current_matchday_state = (
-            "in_progress"
-        )
-
-    elif open_matches:
-        current_matchday_state = (
-            "upcoming"
-        )
-
-    elif len(locked_matches) < len(current_matches):
-        current_matchday_state = "awaiting_kickoff"
-
-    else:
-        current_matchday_state = (
-            "closed"
-        )
-
-    # --------------------------------------------------------------
-    # Spieltage mit vollständigen Ergebnissen
-    # --------------------------------------------------------------
-
-    result_matchdays = list(
-        Match.objects
-        .filter(
-            tournament=tournament,
+    # Ein Spieltag gehört immer zu einem Wettbewerb, auch bei gleicher Nummer.
+    result_rounds = list(
+        Match.objects.filter(
+            tournament_id__in=tournaments,
+            matchday__isnull=False,
             home_score__isnull=False,
             away_score__isnull=False,
         )
-        .exclude(
-            matchday__isnull=True,
-        )
-        .values_list(
-            "matchday",
-            flat=True,
-        )
-        .distinct()
-        .order_by(
-            "matchday",
-        )
+        .values_list("tournament_id", "matchday")
+        .annotate(latest_kickoff=Max("kickoff"))
+        .order_by(F("latest_kickoff").asc(nulls_first=True), "tournament_id", "matchday")
     )
-
-    standings_started = bool(
-        result_matchdays
-    )
-
-    dashboard_matchdays = list(
-        dict.fromkeys(
-            [
-                *result_matchdays,
-                *(
-                    [current_matchday]
-                    if current_matchday is not None
-                    else []
-                ),
-            ]
-        )
-    )
-    matchday_metadata = build_matchday_metadata(
-        tournament,
-        dashboard_matchdays,
-    )
-    current_matchday_label = (
-        matchday_metadata[current_matchday].label
-        if current_matchday in matchday_metadata
-        else None
-    )
+    result_keys = [(tournament_id, matchday) for tournament_id, matchday, _ in result_rounds]
+    standings_started = bool(result_keys)
 
     # --------------------------------------------------------------
     # Vorbereitete Gesamt- und Spieltagspunkte
@@ -919,144 +804,46 @@ def dashboard(request):
         else 0
     )
 
-    # --------------------------------------------------------------
-    # Eigene Punkte nach Spieltag
-    # --------------------------------------------------------------
-
-    user_matchday_points = defaultdict(
-        int
-    )
-
-    if result_matchdays:
-        own_matchday_rows = (
-            MatchdayScore.objects
-            .filter(
-                group=group,
-                user=request.user,
-                matchday__in=result_matchdays,
-            )
-            .filter(
-                Q(tournament=tournament)
-                | Q(tournament__isnull=True)
-            )
-            .values_list(
-                "matchday",
-                "points",
-            )
-            .order_by(
-                "matchday",
-            )
+    points_by_round = {}
+    if result_keys:
+        scores = (
+            MatchdayScore.objects.filter(group=group, user=request.user)
+            .filter(Q(tournament_id__in=tournaments) | Q(tournament__isnull=True))
+            .values_list("tournament_id", "matchday", "points")
+            .order_by(F("tournament_id").asc(nulls_first=True))
         )
+        # Alte Zeilen ohne Wettbewerb gehören zum damaligen Hauptturnier.
+        points_by_round = {
+            (tournament_id or group.tournament_id, matchday): points
+            for tournament_id, matchday, points in scores
+        }
 
-        for matchday, points in own_matchday_rows:
-            user_matchday_points[
-                matchday
-            ] = points or 0
+    round_points = [(key, points_by_round.get(key, 0)) for key in result_keys]
+    recent_rounds = list(reversed(round_points[-5:]))
+    best_round = max(reversed(round_points), key=lambda row: row[1], default=None)
+    metadata_rounds = defaultdict(list)
+    for (tournament_id, matchday), _ in recent_rounds:
+        metadata_rounds[tournament_id].append(matchday)
+    if best_round:
+        tournament_id, matchday = best_round[0]
+        metadata_rounds[tournament_id].append(matchday)
+    round_labels = {
+        (tournament_id, matchday): metadata.label
+        for tournament_id, matchdays in metadata_rounds.items()
+        for matchday, metadata in build_matchday_metadata(tournaments[tournament_id], matchdays).items()
+    }
 
-    # --------------------------------------------------------------
-    # Anzahl exakter Ergebnisse des aktuellen Nutzers
-    # --------------------------------------------------------------
-
-    exact_predictions = (
-        current_user_standing.exact_predictions
-        if current_user_standing
-        else 0
-    )
-
-    # --------------------------------------------------------------
-    # Persönliche Leistungsentwicklung
-    # --------------------------------------------------------------
-
-    evaluated_matchday_points = [
-        user_matchday_points.get(
-            matchday,
-            0,
-        )
-        for matchday in result_matchdays
+    maximum_recent_points = max((points for _, points in recent_rounds), default=0)
+    performance_rows = [
+        {
+            "matchday": matchday,
+            "matchday_label": round_labels[tournament_id, matchday],
+            "competition_name": tournaments[tournament_id].name if len(tournaments) > 1 else "",
+            "points": points,
+            "bar_percent": round(points / maximum_recent_points * 100) if maximum_recent_points else 0,
+        }
+        for (tournament_id, matchday), points in recent_rounds
     ]
-
-    if evaluated_matchday_points:
-        average_matchday_points = round(
-            sum(
-                evaluated_matchday_points
-            )
-            / len(
-                evaluated_matchday_points
-            ),
-            1,
-        )
-
-    else:
-        average_matchday_points = None
-
-    best_matchday = None
-    best_matchday_points = None
-
-    if result_matchdays:
-        best_matchday = max(
-            result_matchdays,
-            key=lambda matchday: (
-                user_matchday_points.get(
-                    matchday,
-                    0,
-                ),
-                matchday,
-            ),
-        )
-
-        best_matchday_points = (
-            user_matchday_points.get(
-                best_matchday,
-                0,
-            )
-        )
-
-    # Neuester ausgewerteter Spieltag zuerst.
-    recent_matchdays = list(
-        reversed(
-            result_matchdays[-5:]
-        )
-    )
-
-    recent_points = [
-        user_matchday_points.get(
-            matchday,
-            0,
-        )
-        for matchday in recent_matchdays
-    ]
-
-    maximum_recent_points = max(
-        recent_points,
-        default=0,
-    )
-
-    performance_rows = []
-
-    for matchday, points in zip(
-        recent_matchdays,
-        recent_points,
-    ):
-        if maximum_recent_points > 0:
-            bar_percent = round(
-                points
-                / maximum_recent_points
-                * 100
-            )
-
-        else:
-            bar_percent = 0
-
-        performance_rows.append(
-            {
-                "matchday": matchday,
-                "matchday_label": (
-                    matchday_metadata[matchday].label
-                ),
-                "points": points,
-                "bar_percent": bar_percent,
-            }
-        )
 
     # --------------------------------------------------------------
     # Kleine Rangliste direkt aus der Datenbank
@@ -1217,133 +1004,40 @@ def dashboard(request):
                     }
                 )
 
-    # --------------------------------------------------------------
-    # Letzter ausgewerteter Spieltag
-    # --------------------------------------------------------------
-
-    last_result_matchday = (
-        result_matchdays[-1]
-        if result_matchdays
-        else None
-    )
-
-    last_matchday_points = None
-
-    if last_result_matchday is not None:
-        last_matchday_points = (
-            user_matchday_points.get(
-                last_result_matchday,
-                0,
-            )
-        )
-
-    # --------------------------------------------------------------
-    # Template rendern
-    # --------------------------------------------------------------
-
     return render(
         request,
         "tipping/dashboard.html",
         {
             "group": group,
-            "tournament": tournament,
-            "group_tournaments": group_tournaments,
-
-            "current_matchday": (
-                current_matchday
-            ),
-            "current_matchday_label": (
-                current_matchday_label
-            ),
-            "current_matchday_state": (
-                current_matchday_state
-            ),
-            "current_matches_count": len(
-                current_matches
-            ),
-            "open_matches_count": len(
-                open_matches
-            ),
-            "has_open_matches": (
-                has_open_matches
-            ),
-            "missing_predictions": (
-                missing_predictions
-            ),
-            "completed_open_predictions": (
-                completed_open_predictions
-            ),
-            "next_deadline": (
-                next_deadline
-            ),
-
-            "participant_count": (
-                participant_count
-            ),
-            "user_position": (
-                user_position
-            ),
-            "user_total_points": (
-                user_total_points
-            ),
-            "user_matchday_wins": (
-                user_matchday_wins
-            ),
-
-            "standings_started": (
-                standings_started
-            ),
-            "mini_table_rows": (
-                mini_table_rows
-            ),
-
-            "last_result_matchday": (
-                last_result_matchday
-            ),
-            "last_result_matchday_label": (
-                matchday_metadata[
-                    last_result_matchday
-                ].label
-                if last_result_matchday
-                in matchday_metadata
-                else None
-            ),
-            "last_matchday_points": (
-                last_matchday_points
-            ),
-
-            "bonus_reveal": (
-                bonus_reveal
-            ),
-            "bonus_lock_time": (
-                bonus_lock_time
-            ),
-
-            "performance_rows": (
-                performance_rows
-            ),
+            "next_match": next_match,
+            "next_matchday_label": matchday_label_for_match(next_match) if next_match else None,
+            "awaiting_kickoff": awaiting_kickoff,
+            "open_matches_count": prediction_progress["total"],
+            "completed_open_predictions": prediction_progress["completed"],
+            "missing_predictions": prediction_progress["total"] - prediction_progress["completed"],
+            "participant_count": participant_count,
+            "user_position": user_position,
+            "user_total_points": user_total_points,
+            "user_matchday_wins": user_matchday_wins,
+            "standings_started": standings_started,
+            "mini_table_rows": mini_table_rows,
+            "last_result": performance_rows[0] if performance_rows else None,
+            "last_matchday_points": performance_rows[0]["points"] if performance_rows else None,
+            "bonus_reveal": bonus_reveal,
+            "performance_rows": performance_rows,
             "average_matchday_points": (
-                average_matchday_points
+                round(sum(points for _, points in round_points) / len(round_points), 1)
+                if round_points else None
             ),
-            "exact_predictions": (
-                exact_predictions
+            "exact_predictions": current_user_standing.exact_predictions if current_user_standing else 0,
+            "best_matchday_label": round_labels[best_round[0]] if best_round else None,
+            "best_matchday_competition": (
+                tournaments[best_round[0][0]].name if best_round and len(tournaments) > 1 else ""
             ),
-            "best_matchday": (
-                best_matchday
-            ),
-            "best_matchday_label": (
-                matchday_metadata[
-                    best_matchday
-                ].label
-                if best_matchday
-                in matchday_metadata
-                else None
-            ),
-            "best_matchday_points": (
-                best_matchday_points
-            ),
+            "best_matchday_points": best_round[1] if best_round else None,
         },
     )
+
 
 @login_required
 @require_http_methods(["GET", "POST"])
@@ -1362,134 +1056,78 @@ def tippen(request, group_id=None):
             raise Http404
         return redirect("group_matchday", group_id=group.id)
     tip_url = reverse("group_tip_redirect", args=[group.id])
-    if group_id is not None and "competition" in request.GET:
-        if not group.includes_tournament(_parse_positive_database_id(request.GET.get("competition"))):
-            raise Http404
-    tournament, group_tournaments = (
-        _selected_group_tournament(request, group)
-    )
+    tournaments = {tournament.id: tournament for tournament in _group_tournament_choices(group)}
+    requested_tournament_id = _parse_positive_database_id(request.GET.get("competition"))
+    if group_id is not None and "competition" in request.GET and requested_tournament_id not in tournaments:
+        raise Http404
+
     now = timezone.now()
-    bonus_lock_time = get_bonus_lock_time(
-        group.tournament
-    )
+    bonus_lock_time = get_bonus_lock_time(group.tournament)
     bonus_tips_open = bonus_lock_time is None or now < bonus_lock_time
 
-    # --------------------------------------------------------------
-    # Verfügbare Spieltage
-    # --------------------------------------------------------------
-
-    matchdays = list(
-        Match.objects
-        .filter(
-            tournament=tournament,
-        )
-        .exclude(
-            matchday__isnull=True,
-        )
-        .values_list(
-            "matchday",
-            flat=True,
-        )
-        .distinct()
-        .order_by(
-            "matchday",
-        )
-    )
-    matchday_metadata = build_matchday_metadata(
-        tournament,
-        matchdays,
-    )
-
-    # --------------------------------------------------------------
-    # Gewählten Spieltag bestimmen
-    # --------------------------------------------------------------
-
-    matchday = _get_selected_matchday(
-        request,
-        tournament,
-        now,
-    )
-
-    if matchday is None:
-        return render(
-            request,
-            "tipping/tippen.html",
-            {
-                "group": group,
-                "tip_url": tip_url,
-                "tournament": tournament,
-                "group_tournaments": group_tournaments,
-                "matchday": None,
-                "matchday_label": None,
-                "matchdays": matchdays,
-                "rows": [],
-                "show_stage_labels": False,
-                "prev_md": None,
-                "next_md": None,
-                "now": now,
-                "bonus_tips_open": bonus_tips_open,
-            },
-        )
-
-    def _matches_for_md(md: int):
-        return list(
-            Match.objects
-            .filter(
-                tournament=tournament,
-                matchday=md,
-            )
-            .select_related("stage", "tournament")
-            .order_by(
-                "stage__sort_order",
-                F("kickoff").asc(nulls_last=True),
-                "home_team",
-            )
-        )
-
-    matches = _matches_for_md(
-        matchday
-    )
-
-    # --------------------------------------------------------------
-    # Fallback bei ungültigem Spieltag
-    # --------------------------------------------------------------
-
-    if not matches:
-        if matchdays:
-            matchday = matchdays[0]
-
-            matches = _matches_for_md(
-                matchday
-            )
-
+    requested_matchday = _parse_positive_database_id(request.GET.get("md"))
+    requested_tournament = tournaments.get(requested_tournament_id)
+    is_submission = request.method == "POST"
+    rounds = []
+    if is_submission:
+        if requested_matchday is None or requested_matchday > MAX_MATCHDAY:
+            messages.warning(request, "Vuelve a abrir la fecha para guardar tus pronósticos.")
+            return redirect(tip_url)
+        tournament = requested_tournament or group.tournament
+        matchday = requested_matchday
+    else:
+        rounds = _tip_rounds(tournaments, now)
+        if requested_tournament or requested_matchday:
+            # Alte Links mit einer Spieltagsnummer beziehen sich aufs Hauptturnier.
+            tournament = requested_tournament or group.tournament
+            matchday = _get_selected_matchday(request, tournament, now)
         else:
-            return render(
-                request,
-                "tipping/tippen.html",
-                {
-                    "group": group,
-                    "tip_url": tip_url,
-                    "tournament": tournament,
-                    "group_tournaments": group_tournaments,
-                    "matchday": None,
-                    "matchday_label": None,
-                    "matchdays": matchdays,
-                    "rows": [],
-                    "show_stage_labels": False,
-                    "prev_md": None,
-                    "next_md": None,
-                    "now": now,
-                    "bonus_tips_open": bonus_tips_open,
-                },
+            next_round = next(
+                (
+                    (tournament_id, number)
+                    for tournament_id, number, _, next_kickoff in rounds
+                    if next_kickoff is not None
+                ),
+                None,
             )
+            if next_round is None and rounds:
+                next_round = (
+                    _unscheduled_matches(tournaments)
+                    .order_by(
+                        Case(When(tournament_id=group.tournament_id, then=0), default=1),
+                        "matchday",
+                        "tournament_id",
+                    )
+                    .values_list("tournament_id", "matchday")
+                    .first()
+                    or rounds[-1][:2]
+                )
+            tournament_id, matchday = next_round or (group.tournament_id, None)
+            tournament = tournaments[tournament_id]
 
-    prev_md, next_md = _prev_next_md(
-        tournament,
-        matchday,
-    )
-    selected_matchday_metadata = (
-        matchday_metadata[matchday]
-    )
+    matches = []
+    if matchday is not None:
+        matches = list(
+            Match.objects.filter(tournament=tournament, matchday=matchday)
+            .select_related("stage", "tournament")
+            .order_by("stage__sort_order", F("kickoff").asc(nulls_last=True), "home_team")
+        )
+    if is_submission and not matches:
+        messages.warning(request, "Esta fecha ya no está disponible. Vuelve a abrir tus pronósticos.")
+        return redirect(tip_url)
+
+    round_url = match_tip_url(group.id, tournament.id, matchday) if matches else tip_url
+    prev_round_url = next_round_url = None
+    selectable_rounds = [(tournament_id, number) for tournament_id, number, _, _ in rounds]
+    selected_round = (tournament.id, matchday)
+    if selected_round in selectable_rounds:
+        index = selectable_rounds.index(selected_round)
+        if index > 0:
+            prev_round_url = match_tip_url(group.id, *selectable_rounds[index - 1])
+        if index + 1 < len(selectable_rounds):
+            next_round_url = match_tip_url(group.id, *selectable_rounds[index + 1])
+
+    metadata = build_matchday_metadata(tournament, [matchday])[matchday] if matches else None
 
     # --------------------------------------------------------------
     # Eigene vorhandene Tipps
@@ -1741,9 +1379,7 @@ def tippen(request, group_id=None):
                 ),
             )
 
-        return redirect(
-            f"{tip_url}?competition={tournament.id}&md={matchday}"
-        )
+        return redirect(round_url)
 
     # --------------------------------------------------------------
     # Seite anzeigen
@@ -1754,21 +1390,14 @@ def tippen(request, group_id=None):
         "tipping/tippen.html",
         {
             "group": group,
-            "tip_url": tip_url,
+            "round_url": round_url,
             "tournament": tournament,
-            "group_tournaments": group_tournaments,
-            "matchday": matchday,
-            "matchday_label": (
-                selected_matchday_metadata.label
-            ),
-            "matchdays": matchdays,
+            "matchday": matchday if matches else None,
+            "matchday_label": metadata.label if metadata else None,
             "rows": rows,
-            "show_stage_labels": (
-                selected_matchday_metadata.is_final
-            ),
-            "prev_md": prev_md,
-            "next_md": next_md,
-            "now": now,
+            "show_stage_labels": metadata.is_final if metadata else False,
+            "prev_round_url": prev_round_url,
+            "next_round_url": next_round_url,
             "bonus_tips_open": bonus_tips_open,
         },
     )
@@ -4050,6 +3679,105 @@ def group_detail(
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
+@never_cache
+def group_delegate_prediction(request, group_id):
+    membership = _require_group_membership(request, group_id)
+    group = membership.group
+    if group.archived_at is not None or not _can_manage_group(group=group, membership=membership):
+        raise Http404
+
+    form = DelegatedPredictionForm(
+        request.POST if request.method == "POST" else None,
+        group=group, actor=membership, now=timezone.now(),
+    )
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            # Late tips use the same match-before-group lock order as result processing.
+            match = get_object_or_404(Match.objects.select_for_update(), pk=form.cleaned_data["match"].pk)
+            group = _lock_playing_group(group.id)
+            if group is None:
+                raise Http404
+            actor = get_object_or_404(
+                GroupMembership.objects.select_for_update(),
+                pk=membership.pk, group=group, user=request.user,
+            )
+            if not _can_manage_group(group=group, membership=actor):
+                raise Http404
+
+            participant = GroupMembership.objects.select_for_update(of=("self",)).filter(
+                pk=form.cleaned_data["participant"].pk, group=group, user__is_active=True,
+            ).exclude(user=request.user).first()
+            if participant is None:
+                form.add_error("participant", "El participante ya no está disponible.")
+            if not DelegatedPredictionForm.eligible_matches(group).filter(pk=match.pk).exists():
+                form.add_error("match", "El partido ya no admite pronósticos.")
+
+            if not form.errors:
+                prediction = Prediction.objects.select_for_update().filter(
+                    group=group, user_id=participant.user_id, match=match,
+                ).first()
+                previous = (prediction.pred_home, prediction.pred_away) if prediction else (None, None)
+                goals = (form.cleaned_data["pred_home"], form.cleaned_data["pred_away"])
+                if previous[0] is not None and not form.cleaned_data["replace_existing"]:
+                    form.add_error("replace_existing", "Este participante ya tiene un pronóstico para este partido.")
+                else:
+                    # Un intento confirmado se registra incluso si el marcador coincide.
+                    # Antes del cierre no se confirma si el valor anterior era el mismo.
+                    if prediction is None:
+                        prediction = Prediction(group=group, user_id=participant.user_id, match=match)
+                    prediction.pred_home, prediction.pred_away = goals
+                    prediction.points = prediction.score_category = prediction.scored_at = None
+                    prediction.save()
+                    DelegatedPredictionChange.objects.create(
+                        actor=actor, participant=participant, match=match,
+                        previous_home=previous[0], previous_away=previous[1],
+                        new_home=goals[0], new_away=goals[1],
+                        entered_after_deadline=match.is_locked_at(timezone.now()),
+                    )
+                    messages.success(request, "Pronóstico guardado y registrado en el Log.")
+                    return redirect("group_prediction_history", group_id=group.id)
+
+    return render(request, "tipping/delegate_prediction.html", {
+        "group": group,
+        "group_branding": get_visible_group_branding(group),
+        "form": form,
+    })
+
+
+@login_required
+@require_safe
+@never_cache
+def group_prediction_history(request, group_id):
+    membership = _require_group_membership(request, group_id)
+    group = membership.group
+    now = timezone.now()
+    hidden_statuses = (Match.SourceStatus.CANCELLED, Match.SourceStatus.POSTPONED)
+    visible_to_members = Q(match__home_score__isnull=False, match__away_score__isnull=False) | (
+        ~Q(match__source_status__in=hidden_statuses)
+        & (Q(match__kickoff__lte=now) | Q(match__source_status__in=(
+            Match.SourceStatus.LIVE, Match.SourceStatus.FINISHED,
+        )))
+    )
+    changes = (
+        DelegatedPredictionChange.objects.filter(participant__group=group)
+        .annotate(
+            show_scores=Case(
+                When(Q(participant=membership) | visible_to_members, then=True),
+                default=False,
+            ),
+        )
+        .select_related("actor__user", "participant__user", "match__tournament")
+    )
+    return render(request, "tipping/group_prediction_history.html", {
+        "group": group,
+        "group_branding": get_visible_group_branding(group),
+        "can_delegate": group.archived_at is None and _can_manage_group(group=group, membership=membership),
+        "page_obj": Paginator(changes, GROUP_PAGE_SIZE).get_page(request.GET.get("page")),
+    })
+
+
+@login_required
 @require_safe
 @never_cache
 def group_branding_css(
@@ -4702,7 +4430,7 @@ def set_active_group(request: HttpRequest):
         except Resolver404:
             route = None
         if route and route.kwargs.get("group_id"):
-            if route.url_name in {"group_tip_redirect", "group_matchday", "group_standings"}:
+            if route.url_name in {"group_tip_redirect", "group_matchday", "group_standings", "group_prediction_history"}:
                 return redirect(route.url_name, group_id=group_id)
             return redirect("dashboard")
         return redirect(next_url)

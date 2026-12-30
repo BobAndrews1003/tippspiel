@@ -1,5 +1,4 @@
 from collections import defaultdict
-from urllib.parse import urlencode
 
 from django.db.models import Q
 from django.urls import reverse
@@ -7,14 +6,16 @@ from django.urls import reverse
 from .models import GroupMembership, Match, Prediction
 
 
-def open_matches(start, end):
-    return Match.objects.filter(
+def open_matches(start, end=None):
+    matches = Match.objects.filter(
         kickoff__gt=start,
-        kickoff__lte=end,
         home_score__isnull=True,
         away_score__isnull=True,
         matchday__isnull=False,
     ).exclude(source_status__in=Match.BLOCKED_TIP_STATUSES)
+    if end is not None:
+        matches = matches.filter(kickoff__lte=end)
+    return matches
 
 
 def pending_predictions_by_user(matches, user_ids, *, exclude_deliveries=()):
@@ -55,7 +56,9 @@ def pending_predictions_by_user(matches, user_ids, *, exclude_deliveries=()):
     return pending
 
 
-def match_tip_url(group_id, match):
-    path = reverse("group_tip_redirect", args=[group_id])
-    query = urlencode({"competition": match.tournament_id, "md": match.matchday})
-    return f"{path}?{query}"
+def match_tip_url(group_id, tournament_id, matchday):
+    return reverse(
+        "group_tip_redirect",
+        args=[group_id],
+        query={"competition": tournament_id, "md": matchday},
+    )

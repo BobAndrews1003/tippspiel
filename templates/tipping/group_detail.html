@@ -203,6 +203,12 @@
               Los puntos de bonus aparecerán aquí cuando se cierre el plazo.
             </p>
           {% endif %}
+
+          {% if can_manage_group %}
+            <div class="group-card-actions group-prediction-actions">
+              <a class="btn" href="{% url 'group_delegate_prediction' group.id %}">Registrar por un participante</a>
+            </div>
+          {% endif %}
         </section>
 
         <section class="card group-detail-section" id="invitacion">
@@ -693,7 +699,8 @@
             <p class="muted small">
               Puedes asignar o retirar el rol junto a cada participante.
               Los coadministradores pueden editar la configuración,
-              renovar el código y eliminar participantes normales.
+              renovar el código, registrar pronósticos por otros miembros
+              y eliminar participantes normales.
             </p>
 
             <p class="muted small group-section-note">

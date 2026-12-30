@@ -148,6 +148,7 @@
 
               {% if row.group.archived_at %}
                 <a class="btn" href="{% url 'group_standings' row.group.id %}">Ver tabla de la temporada</a>
+                <a class="btn" href="{% url 'group_prediction_history' row.group.id %}">Ver Log</a>
               {% else %}
               {% if not row.is_active %}
                 <form

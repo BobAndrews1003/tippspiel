@@ -1,0 +1,39 @@
+{% extends "tipping/base.html" %}
+
+{% block title %}Registrar pronóstico · {{ group.name }}{% endblock %}
+
+{% block content %}
+  <div class="container">
+    <a class="group-detail-back" href="{% url 'group_detail' group.id %}#participantes">← Volver a {{ group.name }}</a>
+
+    <section class="card group-form-shell invitation-card">
+      <h1>Registrar por un participante</h1>
+      <p class="muted">Puedes registrar un pronóstico incluso después del inicio del partido. El cambio aparecerá en el Log del grupo.</p>
+
+      {% if form.is_bound or form.fields.participant.queryset and form.fields.match.queryset %}
+        <form method="post" class="form-grid delegated-prediction-form">
+          {% csrf_token %}
+          {{ form.non_field_errors }}
+          {% for field in form %}
+            <div class="field">
+              {{ field.errors }}
+              {% if field.field.widget.input_type == "checkbox" %}
+                <label class="delegated-prediction-confirm">{{ field }} {{ field.label }}</label>
+              {% else %}
+                {{ field.label_tag }}
+                {{ field }}
+              {% endif %}
+            </div>
+          {% endfor %}
+          <button type="submit" class="btn primary">Guardar pronóstico</button>
+        </form>
+      {% elif not form.fields.participant.queryset %}
+        <p>Todavía no hay otros participantes activos en este grupo.</p>
+      {% else %}
+        <p>No hay partidos disponibles para registrar un pronóstico.</p>
+      {% endif %}
+
+      <a href="{% url 'group_prediction_history' group.id %}">Ver Log</a>
+    </section>
+  </div>
+{% endblock %}

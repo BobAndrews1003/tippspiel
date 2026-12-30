@@ -61,152 +61,77 @@
 
     </section>
 
-    {% include "tipping/_competition_switcher.html" with competition_route="dashboard" %}
-
     <!-- =====================================================
          HAUPTBEREICH
          ===================================================== -->
 
     <div class="dashboard-main-grid">
 
-      <!-- Nächster oder aktueller Spieltag -->
-
       <section class="card dashboard-action-card">
 
-        {% if current_matchday %}
+        {% if next_match %}
 
           <div class="dashboard-card-heading">
             <div>
-              <div class="dashboard-eyebrow">
-
-                {% if current_matchday_state == "upcoming" or current_matchday_state == "awaiting_kickoff" %}
-                  Próxima fecha
-
-                {% elif current_matchday_state == "in_progress" %}
-                  Fecha en curso
-
-                {% else %}
-                  Última fecha
-                {% endif %}
-
+              <div class="dashboard-eyebrow">Próximo partido</div>
+              <h2>{{ next_match.home_team }} – {{ next_match.away_team }}</h2>
+              <div class="muted small">
+                {{ next_match.tournament.name }} · {{ next_matchday_label }}
               </div>
-
-              <h2>
-                {{ current_matchday_label }}
-              </h2>
             </div>
 
-            {% if missing_predictions > 0 %}
+            {% if missing_predictions %}
               <span class="dashboard-status dashboard-status--warning">
                 {{ missing_predictions }} pendientes
               </span>
-
-            {% elif has_open_matches %}
-              <span class="dashboard-status dashboard-status--success">
-                Completo
-              </span>
-
             {% else %}
-              <span class="dashboard-status dashboard-status--neutral">
-                {% if current_matchday_state == "awaiting_kickoff" %}
-                  Horarios por confirmar
-                {% else %}
-                  Cerrado
-                {% endif %}
-              </span>
+              <span class="dashboard-status dashboard-status--success">Completo</span>
             {% endif %}
           </div>
 
-          {% if has_open_matches %}
+          <div class="dashboard-deadline">
+            <span class="dashboard-deadline-label">Hora de inicio</span>
+            <strong>{{ next_match.kickoff|date:"d/m/Y · H:i" }}</strong>
+          </div>
 
-            {% if missing_predictions > 0 %}
-              <p class="dashboard-action-message">
-                Te faltan
-                <strong>
-                  {{ missing_predictions }}
-                </strong>
-
-                {% if missing_predictions == 1 %}
-                  pronóstico
-                {% else %}
-                  pronósticos
-                {% endif %}
-                para esta fecha.
-              </p>
-
-            {% else %}
-              <p class="dashboard-action-message">
-                Todos tus pronósticos disponibles están
-                completos.
-              </p>
-            {% endif %}
-
-            <div class="dashboard-progress">
-              <div class="dashboard-progress-row">
-                <span>
-                  Pronósticos completados
-                </span>
-
-                <strong>
-                  {{ completed_open_predictions }}
-                  de {{ open_matches_count }}
-                </strong>
-              </div>
+          <div class="dashboard-progress">
+            <div class="dashboard-progress-row">
+              <span>Pronósticos completados · todos los torneos</span>
+              <strong>{{ completed_open_predictions }} de {{ open_matches_count }}</strong>
             </div>
+          </div>
 
-            {% if next_deadline %}
-              <div class="dashboard-deadline">
-                <span class="dashboard-deadline-label">
-                  Próximo cierre
-                </span>
+          <a
+            href="{% url 'group_tip_redirect' group.id %}"
+            class="btn primary dashboard-primary-button"
+          >
+            Pronosticar
+          </a>
 
-                <strong>
-                  {{ next_deadline|date:"d/m/Y · H:i" }}
-                </strong>
-              </div>
-            {% endif %}
+        {% elif awaiting_kickoff %}
 
-            <a
-              href="{% url 'group_tip_redirect' group.id %}?competition={{ tournament.id }}&md={{ current_matchday }}"
-              class="btn primary dashboard-primary-button"
-            >
-              {% if missing_predictions > 0 %}
-                Completar pronósticos
-              {% else %}
-                Revisar pronósticos
-              {% endif %}
-            </a>
+          <div class="dashboard-empty-state">
+            <strong>Horarios por confirmar</strong>
+            <p>Podrás guardar pronósticos en cuanto se publiquen los horarios.</p>
+          </div>
+          <a href="{% url 'group_tip_redirect' group.id %}" class="btn primary dashboard-primary-button">
+            Ver partidos
+          </a>
 
-          {% else %}
+        {% elif standings_started %}
 
-            <p class="dashboard-action-message">
-              {% if current_matchday_state == "awaiting_kickoff" %}
-                Los pronósticos se habilitarán cuando se confirmen los horarios.
-              {% else %}
-                Los pronósticos de esta fecha ya están cerrados.
-              {% endif %}
-            </p>
-
-            <a
-              href="{% url 'group_matchday' group.id %}?competition={{ tournament.id }}&md={{ current_matchday }}"
-              class="btn primary dashboard-primary-button"
-            >
-              Abrir En vivo
-            </a>
-
-          {% endif %}
+          <div class="dashboard-empty-state">
+            <strong>No hay próximos partidos para pronosticar</strong>
+          </div>
+          <a href="{% url 'group_matchday' group.id %}" class="btn primary dashboard-primary-button">
+            Abrir En vivo
+          </a>
 
         {% else %}
 
           <div class="dashboard-empty-state">
-            <strong>
-              Todavía no hay fechas disponibles
-            </strong>
-
-            <p>
-              Los próximos partidos aparecerán aquí cuando
-              sean agregados al torneo.
-            </p>
+            <strong>Todavía no hay partidos programados</strong>
+            <p>Los partidos aparecerán cuando se publiquen en las competiciones del grupo.</p>
           </div>
 
         {% endif %}
@@ -267,8 +192,8 @@
           </strong>
 
           <span class="dashboard-kpi-note">
-            {% if last_result_matchday %}
-              Puntos en {{ last_result_matchday_label }}
+            {% if last_result %}
+              {{ last_result.matchday_label }}{% if last_result.competition_name %} · {{ last_result.competition_name }}{% endif %}
             {% else %}
               Todavía sin resultados
             {% endif %}
@@ -301,7 +226,7 @@
           </div>
 
           <a
-            href="{% url 'user_stats' request.user.id %}"
+            href="{% url 'group_user_stats' group.id request.user.id %}"
             class="btn small"
           >
             Ver estadísticas
@@ -318,6 +243,7 @@
 
                 <span class="dashboard-performance-label">
                   {{ item.matchday_label }}
+                  {% if item.competition_name %}<small>{{ item.competition_name }}</small>{% endif %}
                 </span>
 
                 <div
@@ -384,7 +310,7 @@
               </span>
 
               <strong>
-                {% if best_matchday %}
+                {% if best_matchday_label %}
                   {{ best_matchday_points }}
                 {% else %}
                   —
@@ -392,8 +318,8 @@
               </strong>
 
               <small>
-                {% if best_matchday %}
-                  {{ best_matchday_label }}
+                {% if best_matchday_label %}
+                  {{ best_matchday_label }}{% if best_matchday_competition %} · {{ best_matchday_competition }}{% endif %}
                 {% else %}
                   todavía sin resultados
                 {% endif %}
@@ -437,7 +363,7 @@
           </div>
 
           <a
-            href="{% url 'tabelle' %}?competition={{ tournament.id }}"
+            href="{% url 'group_standings' group.id %}"
             class="btn small"
           >
             Ver tabla
@@ -461,7 +387,7 @@
               {% endif %}
 
               <a
-                href="{% url 'user_stats' row.user.id %}"
+                href="{% url 'group_user_stats' group.id row.user.id %}"
                 class="
                   dashboard-ranking-row
                   {% if row.position == 1 %}

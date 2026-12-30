@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from django import forms
-from django.db.models import Q
+from django.db.models import F, Q
+from django.utils import timezone
 
 from .models import (
     Group,
     GroupBranding,
+    GroupMembership,
     GroupScoringSettings,
     GroupTournamentSelection,
     Match,
+    MAX_GOALS,
     Tournament,
     UserProfile,
 )
@@ -21,6 +24,80 @@ from .scoring_config import (
     identify_scoring_preset,
 )
 
+
+
+class DelegatedPredictionForm(forms.Form):
+    participant = forms.ModelChoiceField(
+        label="Participante",
+        queryset=GroupMembership.objects.none(),
+    )
+    match = forms.ModelChoiceField(label="Partido", queryset=Match.objects.none())
+    pred_home = forms.IntegerField(
+        label="Goles del local", min_value=0, max_value=MAX_GOALS,
+        widget=forms.NumberInput(attrs={"inputmode": "numeric"}),
+    )
+    pred_away = forms.IntegerField(
+        label="Goles del visitante", min_value=0, max_value=MAX_GOALS,
+        widget=forms.NumberInput(attrs={"inputmode": "numeric"}),
+    )
+    replace_existing = forms.BooleanField(
+        label="Si ya existe un pronóstico, autorizo el reemplazo",
+        required=False,
+    )
+
+    @staticmethod
+    def eligible_matches(group):
+        return (
+            Match.objects.filter(tournament_id__in=group.selected_tournament_ids(), matchday__isnull=False)
+            .exclude(source_status__in=(Match.SourceStatus.CANCELLED, Match.SourceStatus.POSTPONED))
+            .filter(
+                Q(kickoff__isnull=False)
+                | Q(home_score__isnull=False, away_score__isnull=False)
+                | Q(source_status__in=(Match.SourceStatus.LIVE, Match.SourceStatus.FINISHED))
+            )
+        )
+
+    def __init__(self, *args, group, actor, now, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["participant"].queryset = (
+            GroupMembership.objects.filter(group=group, user__is_active=True)
+            .exclude(user_id=actor.user_id)
+            .select_related("user")
+            .order_by("user__username", "pk")
+        )
+        self.fields["participant"].label_from_instance = lambda member: (
+            member.user.get_username().strip() or f"Jugador {member.user_id}"
+        )
+        eligible = self.eligible_matches(group).select_related("tournament")
+        upcoming = eligible.filter(kickoff__gt=now).exclude(
+            source_status__in=Match.BLOCKED_TIP_STATUSES,
+        ).filter(home_score__isnull=True, away_score__isnull=True)
+        current_and_past = eligible.exclude(pk__in=upcoming.values("pk"))
+        self.fields["match"].queryset = eligible
+
+        def choices_for(matches):
+            for match in matches:
+                label = (
+                    f"{match.home_team} – {match.away_team} · {match.tournament.name} "
+                    f"· Fecha {match.matchday}"
+                )
+                if match.kickoff is not None:
+                    label += timezone.localtime(match.kickoff).strftime(" · %d/%m/%Y %H:%M")
+                yield match.pk, label
+
+        # A ModelChoiceField still validates against the scoped queryset.
+        # Build the optgroups only if the template renders the dropdown.
+        def grouped():
+            return [
+                ("", "Selecciona un partido"),
+                ("Partidos por jugar", list(choices_for(upcoming.order_by("kickoff", "pk")))),
+                (
+                    "En juego o ya disputados",
+                    list(choices_for(current_and_past.order_by(F("kickoff").desc(nulls_last=True), "-pk"))),
+                ),
+            ]
+
+        self.fields["match"].choices = grouped
 
 
 # ---------------------------------------------------------------------

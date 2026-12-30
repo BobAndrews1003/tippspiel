@@ -76,7 +76,12 @@ einmal auf einem Desktop geprüft werden.
 ### Tipps und Ergebnisse
 
 - [ ] Tipps lassen sich bis zum Anstoß speichern und ändern.
-- [ ] Ab Anstoß sind Tipps gesperrt und für die Gruppe sichtbar.
+- [ ] Der Gruppeninhaber oder ein aktiver Co-Admin kann auch nach dem
+  Anstoß für andere aktive Mitglieder tippen. Bei einem Endergebnis wird
+  der nachgetragene Tipp gewertet.
+- [ ] Alle Gruppenmitglieder sehen Admin-Einträge unter `Log`. Nachträge
+  sind gekennzeichnet. Tippwerte werden mit den übrigen Tipps sichtbar.
+- [ ] Ab Anstoß können Teilnehmer ihre eigenen Tipps nicht mehr ändern.
 - [ ] Ungültige oder unvollständige Werte werden sicher behandelt.
 - [ ] Ein manuell eingetragenes Ergebnis aktualisiert Punkte und Tabellen.
 - [ ] Eine Ergebniskorrektur berechnet alle betroffenen Werte neu.
