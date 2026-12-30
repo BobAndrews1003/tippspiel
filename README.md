@@ -341,7 +341,7 @@ python manage.py sync_ligapro --apply
 Im automatischen Betrieb setzt nur der `standing-worker`
 `LIGAPRO_SYNC_ENABLED=1`. Er prüft rund um laufende Spiele im
 Zwei-Minuten-Takt und sonst deutlich seltener; ein zusätzlicher Service
-ist nicht nötig. Live-Punkte erscheinen nur vorläufig in `Fecha actual`.
+ist nicht nötig. Live-Punkte erscheinen nur vorläufig in `En vivo`.
 Erst der Status `Played` schreibt das Endergebnis und aktualisiert die
 Gesamtwertung. Einzelheiten, Sicherheitsgrenzen und der manuelle
 Rückfallweg stehen in [`docs/ligapro-sync.md`](docs/ligapro-sync.md).
@@ -389,10 +389,13 @@ der Befehl auch einmal manuell ausgeführt werden:
 python manage.py send_tip_reminders
 ```
 
-Der reguläre Betrieb erfolgt automatisch im `standing-worker`. Fehler
-bei Erinnerungen stoppen die Standing-Verarbeitung nicht; sie werden im
-Worker-Log ohne E-Mail-Adresse ausgegeben und beim nächsten Lauf erneut
-versucht.
+Der reguläre Betrieb erfolgt automatisch im `standing-worker`. Der
+Worker reserviert jede Erinnerung vor dem Versand. Meldet das Backend
+eindeutig, dass die Nachricht nicht versendet wurde, gibt der Worker die
+Reservierung für den nächsten Lauf frei. Bei einem Abbruch oder einer
+Ausnahme nach der Reservierung bleibt im Admin der Status
+„Versand unbestätigt“ stehen. Solche Einträge werden nicht automatisch
+erneut versendet.
 
 ### Datenaufbewahrung
 

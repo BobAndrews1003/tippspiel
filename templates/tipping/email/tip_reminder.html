@@ -19,7 +19,7 @@
         {% for section in sections %}
           <div style="margin-top:16px;padding:18px;border:1px solid #29344d;border-radius:14px;background:#0e1728;">
             <h2 style="margin:0 0 12px;font-size:18px;">
-              {{ section.group.name }}
+              {{ section.group.name }} · {{ section.tournament.name }}
               {% if section.matchday %}
                 · {{ section.matchday_label }}
               {% endif %}

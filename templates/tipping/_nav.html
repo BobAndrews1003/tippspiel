@@ -3,7 +3,7 @@
 
 <!-- NAV_VERSION: 2026-07-14-menu-left -->
 
-<nav class="nav">
+<nav class="nav{% if request.user.is_authenticated %} nav--with-sidebar{% endif %}">
   <div class="nav-inner">
 
     <!-- Linker Bereich: Burger und dynamischer Gruppenname -->
@@ -26,7 +26,7 @@
         class="nav-title"
         href="
           {% if request.user.is_authenticated and group %}
-            {% url 'tippen' %}
+            {% url 'group_tip_redirect' group.id %}
           {% elif request.user.is_authenticated %}
             {% url 'join_group' %}
           {% else %}
@@ -88,21 +88,14 @@
     class="nav-drawer"
     id="navDrawer"
     aria-hidden="true"
+    inert
   >
     <div class="nav-drawer-head">
-      <div>
-        <div class="nav-drawer-title">
-          {% if group %}
-            {{ group.name }}
-          {% else %}
-            Puntero
-          {% endif %}
-        </div>
-
-        {% if request.user.is_authenticated %}
-          <div class="muted small">
-            {{ request.user.username|default:request.user.email }}
-          </div>
+      <div class="nav-drawer-title">
+        {% if group %}
+          {{ group.name }}
+        {% else %}
+          Puntero
         {% endif %}
       </div>
 
@@ -132,22 +125,22 @@
 
     {% if group %}
       <a
-        href="{% url 'tippen' %}"
-        class="nav-link {% if request.resolver_match.url_name == 'tippen' or request.resolver_match.url_name == 'bonus_tips' %}active{% endif %}"
+        href="{% url 'group_tip_redirect' group.id %}"
+        class="nav-link {% if request.resolver_match.url_name == 'tippen' or request.resolver_match.url_name == 'group_tip_redirect' or request.resolver_match.url_name == 'bonus_tips' or request.resolver_match.url_name == 'group_bonus_tips' %}active{% endif %}"
       >
         Pronosticar
       </a>
 
             <a
-              href="{% url 'spieltag' %}"
-              class="nav-link {% if request.resolver_match.url_name == 'spieltag' %}active{% endif %}"
+              href="{% url 'group_matchday' group.id %}"
+              class="nav-link {% if request.resolver_match.url_name == 'spieltag' or request.resolver_match.url_name == 'group_matchday' %}active{% endif %}"
             >
-              Fecha actual
+              En vivo
             </a>
 
             <a
-              href="{% url 'tabelle' %}"
-              class="nav-link {% if request.resolver_match.url_name == 'tabelle' %}active{% endif %}"
+              href="{% url 'group_standings' group.id %}"
+              class="nav-link {% if request.resolver_match.url_name == 'tabelle' or request.resolver_match.url_name == 'group_standings' %}active{% endif %}"
             >
               Tabla general
             </a>
@@ -162,20 +155,6 @@
             {% endif %}
 
           {% endif %}
-
-          <a
-            href="{% url 'join_group' %}"
-            class="nav-link {% if request.resolver_match.url_name == 'join_group' %}active{% endif %}"
-          >
-            Unirse a un grupo
-          </a>
-
-          <a
-            href="{% url 'create_group' %}"
-            class="nav-link {% if request.resolver_match.url_name == 'create_group' %}active{% endif %}"
-          >
-            Crear un grupo
-          </a>
 
         {% else %}
 
@@ -208,20 +187,6 @@
           </a>
 
         {% endif %}
-
-        <a
-          href="{% url 'rules' %}"
-          class="nav-link {% if request.resolver_match.url_name == 'rules' %}active{% endif %}"
-        >
-          Reglas del juego
-        </a>
-
-        <a
-          href="{% url 'help_page' %}"
-          class="nav-link {% if request.resolver_match.url_name == 'help_page' %}active{% endif %}"
-        >
-          Ayuda y preguntas frecuentes
-        </a>
 
         {% if group_plans_enabled %}
           <a
@@ -258,6 +223,7 @@
     class="nav-account"
     id="navAccount"
     aria-hidden="true"
+    inert
   >
     <div class="nav-account-head">
       <div class="nav-section-title">
@@ -276,24 +242,55 @@
 
     <div class="nav-account-body">
 
-      <!-- Benutzerinformationen -->
-      <div class="nav-section">
-        <div class="nav-section-title">
-          Usuario
-        </div>
+      <details class="nav-section nav-account-settings" id="navAccountSettings">
+        <summary class="nav-link nav-account-summary">
+          <span class="nav-account-identity">
+            <strong>{{ request.user.username|default:request.user.email }}</strong>
+            <span class="muted small">Ajustes de la cuenta</span>
+          </span>
+          <span class="nav-account-chevron" aria-hidden="true"></span>
+        </summary>
 
-        <div class="nav-user-info">
-          <strong>
-            {{ request.user.username|default:request.user.email }}
-          </strong>
+        {% with page=request.resolver_match.url_name %}
+          <div class="nav-links-vertical nav-account-options">
+            {% if request.user.email and request.user.username and request.user.email != request.user.username %}
+              <p class="nav-account-email muted small">{{ request.user.email }}</p>
+            {% endif %}
 
-          {% if request.user.email %}
-            <div class="muted small">
-              {{ request.user.email }}
-            </div>
-          {% endif %}
-        </div>
-      </div>
+            <a
+              href="{% url 'account_email' %}"
+              class="nav-link{% if page == 'account_email' %} active{% endif %}"
+              {% if page == 'account_email' %}aria-current="page"{% endif %}
+            >
+              Cambiar correo electrónico
+            </a>
+
+            <a
+              href="{% url 'account_change_password' %}"
+              class="nav-link{% if page == 'account_change_password' or page == 'account_set_password' %} active{% endif %}"
+              {% if page == 'account_change_password' or page == 'account_set_password' %}aria-current="page"{% endif %}
+            >
+              Cambiar contraseña
+            </a>
+
+            <a
+              href="{% url 'notification_settings' %}"
+              class="nav-link{% if page == 'notification_settings' %} active{% endif %}"
+              {% if page == 'notification_settings' %}aria-current="page"{% endif %}
+            >
+              Recordatorios
+            </a>
+
+            <a
+              href="{% url 'delete_account' %}"
+              class="nav-link nav-link-danger{% if page == 'delete_account' %} active{% endif %}"
+              {% if page == 'delete_account' %}aria-current="page"{% endif %}
+            >
+              Eliminar cuenta
+            </a>
+          </div>
+        {% endwith %}
+      </details>
 
       <!-- Aktive Gruppe auswählen -->
       {% if my_groups and my_groups|length > 1 %}
@@ -317,12 +314,12 @@
             <select
               name="group_id"
               aria-label="Seleccionar grupo activo"
-              onchange="this.form.submit()"
+              data-active-group-select
             >
               {% for available_group in my_groups %}
                 <option
                   value="{{ available_group.id }}"
-                  {% if group and available_group.id == group.id %}
+                    {% if available_group.id == request.session.active_group_id %}
                     selected
                   {% endif %}
                 >
@@ -334,158 +331,108 @@
         </div>
       {% endif %}
 
-      <!-- Konto und Gruppen -->
       <div class="nav-section">
-        <div class="nav-section-title">
-          Cuenta y grupos
-        </div>
-
-        <div class="nav-links-vertical">
-
-          <a
-            href="{% url 'my_groups' %}"
-            class="
-              nav-link
-              {% if request.resolver_match.url_name == 'my_groups' %}
-                active
-              {% endif %}
-            "
-          >
-            Mis grupos
-          </a>
-
-          <a
-            href="{% url 'account_email' %}"
-            class="
-              nav-link
-              {% if request.resolver_match.url_name == 'account_email' %}
-                active
-              {% endif %}
-            "
-          >
-            Cambiar correo electrónico
-          </a>
-
-          <a
-            href="{% url 'notification_settings' %}"
-            class="
-              nav-link
-              {% if request.resolver_match.url_name == 'notification_settings' %}
-                active
-              {% endif %}
-            "
-          >
-            Recordatorios
-          </a>
-
-
-        </div>
+        <a
+          href="{% url 'my_groups' %}"
+          class="nav-link{% if request.resolver_match.url_name == 'my_groups' %} active{% endif %}"
+        >
+          Mis grupos
+        </a>
       </div>
 
-
-      <!-- Gefahrenbereich -->
-<div class="nav-section">
-  <div class="nav-section-title">
-    Zona de peligro
-  </div>
-
-  <div class="nav-links-vertical">
-    <a
-      href="{% url 'delete_account' %}"
-      class="
-        nav-link
-        nav-link-danger
-        {% if request.resolver_match.url_name == 'delete_account' %}
-          active
-        {% endif %}
-      "
-    >
-      Eliminar cuenta
-    </a>
-  </div>
-</div>
-
-      <!-- Abmelden -->
-      <div class="nav-section">
-        <div class="nav-userrow">
-          <span class="muted small">
-            {{ request.user.username|default:request.user.email }}
-          </span>
-
-          <form
-            method="post"
-            action="{% url 'account_logout' %}"
-          >
-            {% csrf_token %}
-
-            <button
-              type="submit"
-              class="nav-logout"
-            >
-              Cerrar sesión
-            </button>
-          </form>
-        </div>
-      </div>
+      <form class="nav-section nav-account-logout" method="post" action="{% url 'account_logout' %}">
+        {% csrf_token %}
+        <button type="submit" class="nav-logout">Cerrar sesión</button>
+      </form>
 
     </div>
   </div>
-{% endif %}
+  {% endif %}
+</nav>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   const drawer = document.getElementById("navDrawer");
   const account = document.getElementById("navAccount");
+  const accountSettings = document.getElementById("navAccountSettings");
+  const accountSummary = accountSettings?.querySelector("summary");
+  const sidebarMedia = drawer.closest(".nav--with-sidebar")
+    ? window.matchMedia("(min-width: 1024px)")
+    : null;
   const backdrop = document.getElementById("navBackdrop");
 
   const toggles = document.querySelectorAll("[data-nav-toggle]");
   const closers = document.querySelectorAll("[data-nav-close]");
+  const groupSelect = document.querySelector("[data-active-group-select]");
+  let openPanelTrigger = null;
 
-  function openPanel(which) {
-    if (!drawer || !backdrop) {
+  if (groupSelect) {
+    groupSelect.addEventListener("change", () => groupSelect.form.requestSubmit());
+  }
+
+  function setPanelOpen(panel, isOpen) {
+    if (!panel) {
       return;
     }
 
+    const isVisible = isOpen || (panel === drawer && sidebarMedia?.matches);
+    panel.classList.toggle("open", isOpen);
+    panel.inert = !isVisible;
+    panel.setAttribute("aria-hidden", String(!isVisible));
+  }
+
+  function syncSidebar() {
+    if (sidebarMedia.matches) {
+      if (drawer.classList.contains("open")) {
+        closeAll();
+      } else {
+        setPanelOpen(drawer, false);
+      }
+    } else {
+      if (drawer.contains(document.activeElement)) {
+        document.querySelector('[data-nav-toggle="drawer"]').focus();
+      }
+      setPanelOpen(drawer, false);
+    }
+  }
+
+  function openPanel(button) {
+    const which = button.dataset.navToggle;
+    const panel = which === "account" ? account : drawer;
+    if (!panel || !backdrop) {
+      return;
+    }
+
+    openPanelTrigger = button;
     backdrop.hidden = false;
     backdrop.classList.add("open");
-
-    if (which === "drawer") {
-      drawer.classList.add("open");
-      drawer.setAttribute("aria-hidden", "false");
-
-      if (account) {
-        account.classList.remove("open");
-        account.setAttribute("aria-hidden", "true");
-      }
+    setPanelOpen(panel, true);
+    if (accountSettings) {
+      accountSettings.open = false;
     }
-
-    if (which === "account" && account) {
-      account.classList.add("open");
-      account.setAttribute("aria-hidden", "false");
-
-      drawer.classList.remove("open");
-      drawer.setAttribute("aria-hidden", "true");
-    }
+    panel.querySelector("[data-nav-close]")?.focus();
+    setPanelOpen(which === "account" ? drawer : account, false);
 
     toggles.forEach((button) => {
       const target = button.getAttribute("data-nav-toggle");
-
-      button.setAttribute(
-        "aria-expanded",
-        target === which ? "true" : "false"
-      );
+      button.setAttribute("aria-expanded", String(target === which));
     });
   }
 
   function closeAll() {
-    if (drawer) {
-      drawer.classList.remove("open");
-      drawer.setAttribute("aria-hidden", "true");
+    setPanelOpen(drawer, false);
+
+    if (openPanelTrigger) {
+      const restoreFocus = openPanelTrigger.getClientRects().length
+        ? openPanelTrigger
+        : document.querySelector(".nav-title");
+      restoreFocus?.focus();
+      openPanelTrigger = null;
     }
 
-    if (account) {
-      account.classList.remove("open");
-      account.setAttribute("aria-hidden", "true");
+    setPanelOpen(account, false);
+    if (accountSettings) {
+      accountSettings.open = false;
     }
 
     if (backdrop) {
@@ -500,22 +447,10 @@
 
   toggles.forEach((button) => {
     button.addEventListener("click", () => {
-      const target = button.getAttribute("data-nav-toggle");
-
-      const isDrawerOpen =
-        target === "drawer" &&
-        drawer &&
-        drawer.classList.contains("open");
-
-      const isAccountOpen =
-        target === "account" &&
-        account &&
-        account.classList.contains("open");
-
-      if (isDrawerOpen || isAccountOpen) {
+      if (button.getAttribute("aria-expanded") === "true") {
         closeAll();
       } else {
-        openPanel(target);
+        openPanel(button);
       }
     });
   });
@@ -529,18 +464,20 @@
   }
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      closeAll();
+    if (event.key === "Escape" && openPanelTrigger) {
+      if (accountSettings?.open) {
+        accountSettings.open = false;
+        accountSummary?.focus();
+      } else {
+        closeAll();
+      }
     }
   });
 
-  window.addEventListener("resize", () => {
-    if (window.innerWidth >= 900) {
-      closeAll();
-    }
-  });
-
-
+  if (sidebarMedia) {
+    syncSidebar();
+    sidebarMedia.addEventListener("change", syncSidebar);
+  }
 
   function showCopiedState(button) {
     const originalText = button.textContent;

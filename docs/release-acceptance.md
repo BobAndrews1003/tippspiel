@@ -87,7 +87,7 @@ einmal auf einem Desktop geprüft werden.
   eindeutig zu und speichert noch nichts.
 - [ ] Eine bestätigte LigaPro-Anstoßzeit ersetzt den lokalen
   Platzhalter; eine fehlende Quellzeit löscht ihn nicht.
-- [ ] Ein Live-Zwischenstand zeigt in `Fecha actual` vorläufige Punkte,
+- [ ] Ein Live-Zwischenstand zeigt in `En vivo` vorläufige Punkte,
   gleiche Punkte als gleichen Rang und den Hinweis `EN VIVO`.
 - [ ] Live-Punkte verändern die gespeicherte Gesamtwertung nicht.
 - [ ] Der Status `Played` übernimmt das Endergebnis und aktualisiert
@@ -126,3 +126,19 @@ Für die Freigabe werden festgehalten:
 Ein fehlgeschlagener Pflichtpunkt wird entweder vor dem Release behoben
 oder ausdrücklich mit Risiko, Verantwortlichem und Folgetermin
 dokumentiert.
+## Spieltagspflege und Saisonwechsel
+
+- Unter **Admin → Spiele → Spieltag pflegen** Wettbewerb und Spieltag wählen.
+  Anstoßzeiten werden in Ecuador-Zeit eingegeben. Für Pokalspiele vor der
+  Tippabgabe die Wertungsgrundlage wählen. Bei einer Wertung inklusive
+  Elfmeterschießen zum Spielstand am Ende der Spielzeit die verwandelten
+  Elfmeter addieren. Änderungen an Anstoß und Ergebnis stehen im
+  Django-Adminverlauf der jeweiligen Partie mit altem und neuem Wert.
+- Der private Testlauf kann mit manueller Spieltagspflege durchgeführt
+  werden. Der LigaPro-Abgleich bleibt bis zu einem erfolgreichen Test mit
+  dem Feed für die richtige Saison deaktiviert.
+- In der Gruppenverwaltung führt **Preparar nueva temporada** nach
+  Abschluss der Partien zur Auswahl eines neueren, freigegebenen
+  Wettbewerbs. Aktive Mitglieder werden übernommen. Unter **Mis grupos**
+  bleibt die alte Tabelle im Archiv erreichbar. Die Folgesaison startet
+  mit einer eigenen Tabelle und dem Free-Plan.

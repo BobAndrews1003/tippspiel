@@ -1,5 +1,5 @@
 {% extends "tipping/base.html" %}
-{% load user_tags %}
+{% load static user_tags %}
 
 {% block title %}
   Estadísticas de {{ target_user.username }} · Juego de pronósticos
@@ -241,12 +241,12 @@
 
       </section>
 
-      <!-- Persönlich prognostizierte Tabelle -->
+      {% if predicted_league %}
       <section class="stats-card stats-league-card">
         <header class="stats-card-header stats-card-header--split">
           <div>
             <div class="stats-card-eyebrow">Visión personal</div>
-            <h2>Tabla de liga según los pronósticos</h2>
+            <h2>Tabla de {{ predicted_league.name }} según los pronósticos</h2>
           </div>
 
           <span class="pill">
@@ -339,6 +339,7 @@
 
         {% endif %}
       </section>
+      {% endif %}
 
     {% endif %}
   </div>
@@ -348,9 +349,9 @@
   {{ block.super }}
 
   {% if total_predictions %}
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="{% static 'vendor/chart.js-4.6.4/chart.umd.min.js' %}"></script>
 
-    <script>
+    <script nonce="{{ csp_nonce }}">
       (function () {
         const tipCountsElement =
           document.getElementById("tipCountsData");

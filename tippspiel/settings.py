@@ -288,6 +288,7 @@ TEMPLATES = [
 
         "OPTIONS": {
             "context_processors": [
+                "django.template.context_processors.csp",
                 (
                     "django.template."
                     "context_processors.request"
@@ -1370,6 +1371,7 @@ ACCOUNT_FORMS = {
     ),
 }
 
+ACCOUNT_ADAPTER = "tipping.account_adapter.AccountAdapter"
 
 ACCOUNT_SIGNUP_REDIRECT_URL = (
     "join_group"
@@ -1552,9 +1554,7 @@ DEFAULT_AUTO_FIELD = (
 # Content Security Policy
 # ============================================================
 
-# Zunächst nur Report-Only:
-# Verstöße werden gemeldet, Inhalte aber noch nicht blockiert.
-SECURE_CSP_REPORT_ONLY = {
+SECURE_CSP = {
     "default-src": [
         CSP.SELF,
     ],
@@ -1572,9 +1572,15 @@ SECURE_CSP_REPORT_ONLY = {
     ],
     "script-src": [
         CSP.SELF,
+        CSP.NONCE,
     ],
     "style-src": [
         CSP.SELF,
+        CSP.NONCE,
+    ],
+    # Bestehende Layouts und Branding verwenden gezielte style-Attribute.
+    "style-src-attr": [
+        CSP.UNSAFE_INLINE,
     ],
     "img-src": [
         CSP.SELF,

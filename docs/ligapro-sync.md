@@ -42,7 +42,7 @@ Tabellen durch einen freigegebenen Datenanbieter ersetzt werden.
   betreffenden Abgleich, statt eine unsichere Zuordnung zu erzwingen.
 
 Live-Werte verändern die dauerhaft gespeicherte Gesamtwertung nicht.
-In `Fecha actual` werden während eines Spiels vorläufige Punkte und
+In `En vivo` werden während eines Spiels vorläufige Punkte und
 Ränge berechnet. Erst ein Endergebnis löst die vorhandene automatische
 Punkte- und Tabellenberechnung aus.
 
@@ -88,9 +88,11 @@ manuell korrigiert werden.
 
 ## Automatischer Betrieb
 
-Der vorhandene `standing-worker` übernimmt den Abgleich; ein weiterer
-Railway-Service ist nicht notwendig. Dazu wird ausschließlich im
-Worker gesetzt:
+Der vorhandene `standing-worker` übernimmt den Abgleich. Auf Railway ist
+`LigaPro 2027` als Ziel konfiguriert und der Abgleich zunächst deaktiviert.
+Vor der Aktivierung muss der Prüfmodus bestätigen, dass die Quelle die
+Partien der Saison 2027 liefert und sie dem lokalen Spielplan zuordnet.
+Danach wird im Worker gesetzt:
 
 ```text
 LIGAPRO_SYNC_ENABLED=1
@@ -113,7 +115,7 @@ sechs Stunden. Diese Werte können angepasst werden:
 | `LIGAPRO_SYNC_WINDOW_BEFORE_MINUTES` | `30` | Beginn des Live-Intervalls vor Anstoß |
 | `LIGAPRO_SYNC_WINDOW_AFTER_MINUTES` | `300` | Ende des Live-Intervalls nach Anstoß |
 
-Auf der Seite `Fecha actual` wird bei laufenden Spielen einmal pro
+Auf der Seite `En vivo` wird bei laufenden Spielen einmal pro
 Minute neu geladen. Der Worker ist weiterhin nur einmal zu starten,
 damit Abgleich, Tipperinnerungen und Standing-Jobs nicht mehrfach
 parallel ausgeführt werden.
@@ -125,7 +127,7 @@ Nach Aktivierung werden mindestens folgende Punkte beobachtet:
 - Worker-Log meldet keine wiederkehrenden Synchronisationsfehler;
 - alle lokalen Partien besitzen eine eindeutige externe ID;
 - Anstoßzeiten werden mit der LigaPro-Seite stichprobenartig verglichen;
-- während eines Testspiels erscheint `EN VIVO` in `Fecha actual`;
+- während eines Testspiels erscheint `EN VIVO` in `En vivo`;
 - der Live-Zwischenstand verändert nicht die Gesamtwertung;
 - nach `Played` werden Endpunkte und Tabellen automatisch aktualisiert.
 

@@ -30,7 +30,7 @@
 
   <!-- Form -->
   <div class="card bonus-form-card" style="margin-top:12px;">
-    <form method="post" class="form-grid">
+    <form method="post" action="{% url 'group_bonus_tips' group.id %}" class="form-grid">
       {% csrf_token %}
 
       <div class="field">

@@ -1,4 +1,5 @@
 {% extends "tipping/base.html" %}
+{% load static %}
 
 {% block title %}Análisis de {{ group.name }}{% endblock %}
 {% block body_class %}advanced-stats-page{% endblock %}
@@ -273,8 +274,8 @@
 {% block extra_js %}
   {{ block.super }}
   {% if active_section == "compare" and timeline_labels %}
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script>
+    <script src="{% static 'vendor/chart.js-4.6.4/chart.umd.min.js' %}"></script>
+    <script nonce="{{ csp_nonce }}">
       (function () {
         const labelsNode = document.getElementById("advancedTimelineLabels");
         const seriesNode = document.getElementById("advancedComparisonSeries");

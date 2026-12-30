@@ -490,7 +490,17 @@ def _apply_fixture_to_match(
     set_value("external_source", LIGAPRO_SOURCE)
     set_value("external_id", fixture.external_id)
 
-    if fixture.kickoff is not None:
+    suspended_statuses = (Match.SourceStatus.POSTPONED, Match.SourceStatus.CANCELLED)
+    if (
+        not match.has_result
+        and match.source_status in suspended_statuses
+        and fixture.status == Match.SourceStatus.SCHEDULED
+        and fixture.kickoff is None
+    ):
+        # Ein alter Termin bleibt historisch erhalten, bis die Quelle die
+        # Partie ohne bestätigte Uhrzeit wieder als geplant meldet.
+        set_value("kickoff", None)
+    elif fixture.status not in suspended_statuses and fixture.kickoff is not None:
         set_value("kickoff", fixture.kickoff)
 
     # Ein bereits bestätigtes Endergebnis wird nicht durch einen
@@ -554,7 +564,7 @@ def sync_ligapro_matches(
     )
 
     try:
-        tournament = Tournament.objects.get(
+        tournament = Tournament.objects.select_related("season").get(
             name=settings.LIGAPRO_SYNC_TOURNAMENT,
         )
 
@@ -563,6 +573,18 @@ def sync_ligapro_matches(
             "Das konfigurierte LigaPro-Turnier existiert nicht: "
             f"{settings.LIGAPRO_SYNC_TOURNAMENT!r}."
         ) from exc
+
+    if tournament.season and tournament.season.year:
+        season_year = tournament.season.year
+        if any(fixture.match_date.year != season_year for fixture in fixtures):
+            raise LigaProFeedError(
+                f"Die LigaPro-Quelle enthält Spiele außerhalb der Saison {season_year}."
+            )
+
+    if tournament.matches.exclude(result_basis=Match.ResultBasis.REGULATION).exists():
+        raise LigaProFeedError(
+            "Die LigaPro-Quelle kann nur Partien mit Wertung nach 90 Minuten aktualisieren."
+        )
 
     matches = list(
         Match.objects

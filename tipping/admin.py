@@ -2,8 +2,20 @@ from django.contrib import (
     admin,
     messages,
 )
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
+from django.forms import modelformset_factory
+from django.shortcuts import redirect
+from django.template.response import TemplateResponse
+from django.urls import path, reverse
 from django.utils import timezone
 
+from .admin_fixtures import (
+    FixtureRoundForm,
+    FixtureUpdateForm,
+    FixtureUpdateFormSet,
+    fixture_changes,
+)
 from .models import (
     AccountRetentionNotice,
     BonusPrediction,
@@ -103,11 +115,13 @@ class TipReminderDeliveryAdmin(
         "user",
         "group",
         "match",
+        "status",
         "sent_at",
     )
 
     list_filter = (
         "group",
+        "status",
         "sent_at",
     )
 
@@ -129,6 +143,7 @@ class TipReminderDeliveryAdmin(
         "user",
         "group",
         "match",
+        "status",
         "sent_at",
     )
 
@@ -354,6 +369,7 @@ class GroupAdmin(admin.ModelAdmin):
 
 @admin.register(Match)
 class MatchAdmin(admin.ModelAdmin):
+    change_list_template = "admin/tipping/match/change_list.html"
     list_display = (
         "id",
         "tournament",
@@ -368,6 +384,7 @@ class MatchAdmin(admin.ModelAdmin):
         "live_away_score",
         "home_score",
         "away_score",
+        "result_basis",
         "source_synced_at",
     )
 
@@ -391,6 +408,65 @@ class MatchAdmin(admin.ModelAdmin):
         "live_away_score",
         "source_synced_at",
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if obj and obj.result_basis_locked:
+            return (*fields, "result_basis")
+        return fields
+
+    def get_urls(self):
+        return [
+            path("spieltag/", self.admin_site.admin_view(self.update_round), name="tipping_match_round"),
+        ] + super().get_urls()
+
+    def update_round(self, request):
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        select_form = FixtureRoundForm(request.POST if request.method == "POST" else request.GET or None)
+        formset = None
+        if select_form.is_valid():
+            selection = select_form.cleaned_data
+            matches = Match.objects.filter(**selection).order_by("id")
+            model_formset = modelformset_factory(
+                Match, form=FixtureUpdateForm, formset=FixtureUpdateFormSet, extra=0,
+            )
+            if request.method == "POST":
+                with transaction.atomic():
+                    # Check the displayed version while the selected fixtures are locked.
+                    matches = matches.select_for_update()
+                    formset = model_formset(request.POST, queryset=matches)
+                    if formset.is_valid():
+                        changed = 0
+                        before = {form.instance.pk: form.snapshot for form in formset.forms}
+                        for match in formset.save(commit=False):
+                            if not self.has_change_permission(request, match):
+                                raise PermissionDenied
+                            if match.has_result:
+                                match.source_status = Match.SourceStatus.FINISHED
+                                match.live_home_score = match.live_away_score = None
+                            elif match.source_status != Match.SourceStatus.LIVE:
+                                match.live_home_score = match.live_away_score = None
+                            changes = fixture_changes(before[match.pk], match)
+                            if changes:
+                                match.save()
+                                self.log_change(request, match, " · ".join(changes))
+                                changed += 1
+                        self.message_user(request, f"{changed} Partien gespeichert.", messages.SUCCESS)
+                        return redirect(
+                            reverse("admin:tipping_match_round", query={
+                                "tournament": selection["tournament"].pk, "matchday": selection["matchday"],
+                            })
+                        )
+            else:
+                formset = model_formset(queryset=matches)
+        return TemplateResponse(request, "admin/tipping/match/update_round.html", {
+            **self.admin_site.each_context(request),
+            "opts": self.model._meta,
+            "title": "Spieltag pflegen",
+            "select_form": select_form,
+            "formset": formset,
+        })
 
     list_select_related = (
         "tournament",

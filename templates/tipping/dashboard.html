@@ -167,7 +167,7 @@
             {% endif %}
 
             <a
-              href="{% url 'tippen' %}?competition={{ tournament.id }}&md={{ current_matchday }}"
+              href="{% url 'group_tip_redirect' group.id %}?competition={{ tournament.id }}&md={{ current_matchday }}"
               class="btn primary dashboard-primary-button"
             >
               {% if missing_predictions > 0 %}
@@ -188,10 +188,10 @@
             </p>
 
             <a
-              href="{% url 'spieltag' %}?competition={{ tournament.id }}&md={{ current_matchday }}"
+              href="{% url 'group_matchday' group.id %}?competition={{ tournament.id }}&md={{ current_matchday }}"
               class="btn primary dashboard-primary-button"
             >
-              Ver la fecha
+              Abrir En vivo
             </a>
 
           {% endif %}

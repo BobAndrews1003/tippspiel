@@ -596,6 +596,16 @@ class Group(models.Model):
         ),
     )
 
+    archived_at = models.DateTimeField(null=True, blank=True)
+
+    previous_season_group = models.OneToOneField(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="next_season_group",
+    )
+
     plan = models.CharField(
         max_length=12,
         choices=Plan.choices,
@@ -1149,6 +1159,18 @@ class Match(models.Model):
         POSTPONED = "postponed", "Verschoben"
         CANCELLED = "cancelled", "Abgesagt"
 
+    BLOCKED_TIP_STATUSES = (
+        SourceStatus.LIVE,
+        SourceStatus.FINISHED,
+        SourceStatus.POSTPONED,
+        SourceStatus.CANCELLED,
+    )
+
+    class ResultBasis(models.TextChoices):
+        REGULATION = "regulation", "90 minutos"
+        EXTRA_TIME = "extra_time", "Incluye prórroga, sin penales"
+        PENALTIES = "penalties", "Incluye prórroga y tanda de penales"
+
     tournament = models.ForeignKey(
         Tournament,
         on_delete=models.CASCADE,
@@ -1208,6 +1230,13 @@ class Match(models.Model):
     away_score = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
+    )
+
+    result_basis = models.CharField(
+        max_length=12,
+        choices=ResultBasis.choices,
+        default=ResultBasis.REGULATION,
+        help_text="Marcador que se usa para puntuar. Con tanda de penales se suman los lanzamientos convertidos.",
     )
 
     # Live-Werte bleiben bewusst vom Endergebnis getrennt. Dadurch
@@ -1474,28 +1503,18 @@ class Match(models.Model):
         ):
             return
 
-        previous_tournament_id = (
+        previous = (
             Match.objects
             .filter(
                 pk=self.pk,
             )
-            .values_list(
-                "tournament_id",
-                flat=True,
-            )
+            .values("tournament_id", "result_basis", "home_score", "kickoff", "source_status")
             .first()
         )
+        if previous is None:
+            return
 
-        tournament_changed = (
-            previous_tournament_id is not None
-            and previous_tournament_id
-            != self.tournament_id
-        )
-
-        if (
-            tournament_changed
-            and self.predictions.exists()
-        ):
+        if previous["tournament_id"] != self.tournament_id and self.predictions.exists():
             raise ValidationError(
                 {
                     "tournament": (
@@ -1505,6 +1524,16 @@ class Match(models.Model):
                     ),
                 }
             )
+
+        if previous["result_basis"] != self.result_basis and (
+            previous["home_score"] is not None
+            or previous["source_status"] in (self.SourceStatus.LIVE, self.SourceStatus.FINISHED)
+            or (previous["kickoff"] is not None and previous["kickoff"] <= timezone.now())
+            or self.predictions.exists()
+        ):
+            raise ValidationError({
+                "result_basis": "La regla queda fija cuando hay un pronóstico o comienza el partido.",
+            })
 
     def save(
         self,
@@ -1564,10 +1593,35 @@ class Match(models.Model):
 
     def is_locked_at(self, at: datetime) -> bool:
         return (
-            self.has_result
-            or self.is_live
+            self.source_status in self.BLOCKED_TIP_STATUSES
+            or self.predictions_visible_at(at)
+        )
+
+    def predictions_visible_at(self, at: datetime) -> bool:
+        if self.has_result:
+            return True
+        if self.source_status in (self.SourceStatus.POSTPONED, self.SourceStatus.CANCELLED):
+            return False
+        return (
+            self.source_status in (self.SourceStatus.LIVE, self.SourceStatus.FINISHED)
             or (self.kickoff is not None and at >= self.kickoff)
         )
+
+    @property
+    def show_result_basis(self) -> bool:
+        return (
+            self.result_basis != self.ResultBasis.REGULATION
+            or self.tournament.code in {"copa-ecuador", "copa-de-la-liga"}
+        )
+
+    @property
+    def result_basis_locked(self) -> bool:
+        return bool(self.pk and (
+            self.has_result
+            or self.source_status in (self.SourceStatus.LIVE, self.SourceStatus.FINISHED)
+            or (self.kickoff is not None and self.kickoff <= timezone.now())
+            or self.predictions.exists()
+        ))
 
 
 # ============================================================
@@ -2336,12 +2390,12 @@ class GroupStanding(models.Model):
 
 class TipReminderDelivery(models.Model):
     """
-    Merkt sich erfolgreich versendete Tipperinnerungen.
-
-    Eine Kombination aus Nutzer, Gruppe und Spiel darf nur
-    einmal versendet werden. Derselbe Nutzer kann für dasselbe
-    Spiel in unterschiedlichen Gruppen getrennt erinnert werden.
+    Reserviert und protokolliert Tipperinnerungen pro Nutzer, Gruppe und Spiel.
     """
+
+    class Status(models.TextChoices):
+        RESERVED = "reserved", "Versand unbestätigt"
+        SENT = "sent", "Versendet"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2363,6 +2417,12 @@ class TipReminderDelivery(models.Model):
 
     sent_at = models.DateTimeField(
         auto_now_add=True,
+    )
+
+    status = models.CharField(
+        max_length=8,
+        choices=Status.choices,
+        default=Status.SENT,
     )
 
     class Meta:

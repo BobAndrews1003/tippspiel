@@ -88,7 +88,7 @@
             </button>
           </form>
         {% else %}
-          <a class="btn primary" href="{% url 'tabelle' %}">
+          <a class="btn primary" href="{% url 'group_standings' group.id %}">
             Ver clasificación
           </a>
         {% endif %}
@@ -220,6 +220,15 @@
           </div>
 
           {% if group.join_enabled %}
+            <div class="group-card-actions">
+              <a class="btn primary" href="{% url 'group_tip_redirect' group.id %}">Pronosticar</a>
+              <a
+                class="btn"
+                href="https://wa.me/?text={{ group.name|urlencode }}%20{{ invite_url|urlencode }}"
+                target="_blank"
+                rel="noopener noreferrer"
+              >Compartir por WhatsApp</a>
+            </div>
             <p class="muted">
               Comparte el enlace o el código con las personas que quieras invitar.
             </p>
@@ -281,6 +290,20 @@
             </form>
           {% endif %}
         </section>
+
+        {% if is_owner or previous_season_visible %}
+          <section class="card group-detail-section">
+            <h2>Temporadas</h2>
+            <div class="group-card-actions">
+              {% if previous_season_visible %}
+                <a class="btn" href="{% url 'group_standings' group.previous_season_group_id %}">Ver temporada anterior</a>
+              {% endif %}
+              {% if is_owner %}
+                <a class="btn" href="{% url 'start_group_season' group.id %}">Preparar nueva temporada</a>
+              {% endif %}
+            </div>
+          </section>
+        {% endif %}
       </main>
 
       <aside class="group-detail-sidebar">
@@ -794,7 +817,7 @@
 {% block extra_js %}
   {{ block.super }}
   <script src="{% static 'group_scoring.js' %}" defer></script>
-  <script>
+  <script nonce="{{ csp_nonce }}">
     (function () {
       async function copyText(value, button) {
         try {

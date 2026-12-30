@@ -59,7 +59,7 @@ class TipSubmissionViewTests(TestCase):
 
     def test_valid_prediction_is_saved_via_post(self):
         response = self.client.post(
-            f"{reverse('tippen')}?md=1",
+            f"{reverse('group_tip_redirect', args=[self.group.id])}?md=1",
             {
                 f"pred_home_{self.match.id}": "2",
                 f"pred_away_{self.match.id}": "1",
@@ -78,11 +78,26 @@ class TipSubmissionViewTests(TestCase):
         self.assertEqual(prediction.pred_away, 1)
         self.assertIsNone(prediction.points)
 
+    def test_inactive_and_live_without_score_block_tips_before_kickoff(self):
+        for status in (
+            Match.SourceStatus.CANCELLED,
+            Match.SourceStatus.POSTPONED,
+            Match.SourceStatus.LIVE,
+            Match.SourceStatus.FINISHED,
+        ):
+            with self.subTest(status=status):
+                Match.objects.filter(pk=self.match.pk).update(source_status=status)
+                self.client.post(
+                    f"{reverse('group_tip_redirect', args=[self.group.id])}?md=1",
+                    {f"pred_home_{self.match.pk}": "2", f"pred_away_{self.match.pk}": "1"},
+                )
+                self.assertFalse(Prediction.objects.filter(match=self.match).exists())
+
     def test_bonus_tips_are_linked_from_tip_page_before_lock(self):
         response = self.client.get(
             f"{reverse('tippen')}?md=1"
         )
-        bonus_url = reverse("bonus_tips")
+        bonus_url = reverse("group_bonus_tips", args=[self.group.id])
 
         self.assertContains(
             response,
@@ -112,11 +127,11 @@ class TipSubmissionViewTests(TestCase):
 
         self.assertNotContains(
             tip_response,
-            f'href="{reverse("bonus_tips")}"',
+            f'href="{reverse("group_bonus_tips", args=[self.group.id])}"',
         )
         self.assertRedirects(
             bonus_response,
-            f"{reverse('spieltag')}?tab=bonus",
+            f"{reverse('group_matchday', args=[self.group.id])}?tab=bonus",
             fetch_redirect_response=False,
         )
 
@@ -144,7 +159,7 @@ class TipSubmissionViewTests(TestCase):
                 self.assertContains(response, "Horario por confirmar")
 
         response = self.client.post(
-            f"{reverse('tippen')}?md=2",
+            f"{reverse('group_tip_redirect', args=[self.group.id])}?md=2",
             {f"pred_home_{pending.pk}": "2", f"pred_away_{pending.pk}": "1"},
             follow=True,
         )
@@ -153,7 +168,7 @@ class TipSubmissionViewTests(TestCase):
 
         Match.objects.filter(pk=pending.pk).update(kickoff=timezone.now() + timedelta(days=1))
         response = self.client.post(
-            f"{reverse('tippen')}?md=2",
+            f"{reverse('group_tip_redirect', args=[self.group.id])}?md=2",
             {f"pred_home_{pending.pk}": "2", f"pred_away_{pending.pk}": "1"},
         )
         self.assertEqual(response.status_code, 302)

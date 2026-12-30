@@ -122,7 +122,7 @@ class TipReminderSettingsViewTests(TestCase):
             f'href="{reverse("notification_settings")}"',
         )
 
-    def test_email_tip_link_activates_members_group(self):
+    def test_email_tip_link_opens_members_group_directly(self):
         self.client.force_login(self.user)
 
         response = self.client.get(
@@ -137,17 +137,8 @@ class TipReminderSettingsViewTests(TestCase):
             },
         )
 
-        self.assertRedirects(
-            response,
-            f'{reverse("tippen")}?md=3',
-            fetch_redirect_response=False,
-        )
-        self.assertEqual(
-            self.client.session[
-                "active_group_id"
-            ],
-            self.group.id,
-        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["group"], self.group)
 
     def test_email_tip_link_rejects_non_member(self):
         outsider = (
@@ -250,7 +241,7 @@ class TipReminderServiceTests(TestCase):
             (
                 "https://puntero.example"
                 f"/groups/{self.group.id}/"
-                "pronosticar/?md=3"
+                f"pronosticar/?competition={self.match.tournament_id}&md=3"
             ),
             mail.outbox[0].body,
         )
@@ -390,7 +381,7 @@ class TipReminderServiceTests(TestCase):
             mail.outbox[0].body,
         )
 
-    def test_failure_is_not_recorded_and_can_retry(self):
+    def test_confirmed_non_delivery_can_retry(self):
         with self.assertLogs(
             "tipping.tip_reminders",
             level="ERROR",
@@ -400,9 +391,7 @@ class TipReminderServiceTests(TestCase):
                     "tipping.tip_reminders."
                     "_send_user_reminder"
                 ),
-                side_effect=RuntimeError(
-                    "SMTP unavailable"
-                ),
+                return_value=False,
             ):
                 result = send_due_tip_reminders(
                     now=self.now
@@ -421,6 +410,25 @@ class TipReminderServiceTests(TestCase):
             TipReminderDelivery.objects.count(),
             1,
         )
+
+    def test_uncertain_delivery_is_not_sent_again(self):
+        with self.assertLogs("tipping.tip_reminders", level="ERROR"):
+            with patch("tipping.tip_reminders._send_user_reminder", side_effect=TimeoutError):
+                result = send_due_tip_reminders(now=self.now)
+
+        self.assertEqual(result.failures, 1)
+        delivery = TipReminderDelivery.objects.get()
+        self.assertEqual(delivery.status, TipReminderDelivery.Status.RESERVED)
+        retry = send_due_tip_reminders(now=self.now)
+        self.assertEqual(retry.recipients, 0)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_suspended_match_never_triggers_reminder(self):
+        self.match.source_status = Match.SourceStatus.POSTPONED
+        self.match.save(update_fields=["source_status"])
+        result = send_due_tip_reminders(now=self.now)
+        self.assertEqual(result.candidate_matches, 0)
+        self.assertFalse(TipReminderDelivery.objects.exists())
 
     def test_management_command_supports_dry_run(self):
         output = StringIO()

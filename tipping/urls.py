@@ -41,8 +41,13 @@ urlpatterns = [
     ),
     path(
         "groups/<int:group_id>/pronosticar/",
-        views.group_tip_redirect,
+        views.tippen,
         name="group_tip_redirect",
+    ),
+    path(
+        "groups/<int:group_id>/bonus/",
+        views.bonus_tips,
+        name="group_bonus_tips",
     ),
     path(
         "tippen/",
@@ -70,6 +75,11 @@ urlpatterns = [
         name="join_group",
     ),
     path(
+        "invitacion/<slug:code>/",
+        views.group_invitation,
+        name="group_invitation",
+    ),
+    path(
         "create-group/",
         views.create_group,
         name="create_group",
@@ -88,6 +98,26 @@ urlpatterns = [
         "groups/<int:group_id>/",
         views.group_detail,
         name="group_detail",
+    ),
+    path(
+        "groups/<int:group_id>/nueva-temporada/",
+        views.start_group_season,
+        name="start_group_season",
+    ),
+    path(
+        "groups/<int:group_id>/tabla/",
+        views.tabelle,
+        name="group_standings",
+    ),
+    path(
+        "groups/<int:group_id>/fecha/",
+        views.spieltag,
+        name="group_matchday",
+    ),
+    path(
+        "groups/<int:group_id>/stats/<int:user_id>/",
+        views.user_stats,
+        name="group_user_stats",
     ),
     path(
         "groups/<int:group_id>/estadisticas/",

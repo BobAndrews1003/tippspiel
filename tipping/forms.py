@@ -161,6 +161,22 @@ class GroupCreateForm(forms.ModelForm):
         )
 
 
+class NextSeasonForm(GroupCreateForm):
+    def __init__(self, *args, previous_group, **kwargs):
+        super().__init__(*args, **kwargs)
+        competitions = self.fields["tournaments"]
+        season = previous_group.tournament.season
+        competitions.queryset = competitions.queryset.filter(season__year__isnull=False)
+        if season and season.year is not None:
+            competitions.queryset = competitions.queryset.filter(season__year__gt=season.year)
+        if not self.is_bound:
+            codes = previous_group.tournaments.exclude(code="").values_list("code", flat=True)
+            choices = list(competitions.queryset)
+            if choices:
+                preferred = [item for item in choices if item.season_id == choices[0].season_id]
+                self.initial["tournaments"] = [item.id for item in preferred if item.code in codes]
+
+
 class GroupSettingsForm(forms.ModelForm):
     class Meta:
         model = Group

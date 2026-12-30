@@ -87,6 +87,24 @@ class MultiTournamentGroupTests(TestCase):
             away_score=0,
         )
 
+    def test_personal_league_table_only_counts_league_fixtures(self):
+        for tournament, away in ((self.ligapro, "Rival de liga"), (self.copa, "Rival de copa")):
+            match = self._match(tournament, day=2, home="Equipo común", away=away)
+            Prediction.objects.create(
+                user=self.user,
+                group=self.group,
+                match=match,
+                pred_home=1,
+                pred_away=0,
+                points=4,
+            )
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("user_stats", args=[self.user.id]))
+        self.assertEqual(response.context["total_predictions"], 2)
+        rows = {row["team"]: row for row in response.context["predicted_table_rows"]}
+        self.assertEqual(set(rows), {"Equipo común", "Rival de liga"})
+        self.assertEqual(rows["Equipo común"]["played"], 1)
+
     def test_prediction_accepts_each_selected_tournament(self):
         selected_match = self._match(
             self.copa,
@@ -295,8 +313,8 @@ class MultiTournamentGroupCreationTests(TestCase):
             },
         )
 
-        self.assertRedirects(response, reverse("tippen"))
         group = Group.objects.get(name="Combinada 2027")
+        self.assertRedirects(response, f"{reverse('group_detail', args=[group.id])}#invitacion")
         self.assertEqual(group.tournament, self.ligapro)
         self.assertEqual(
             list(

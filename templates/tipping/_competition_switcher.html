@@ -3,7 +3,7 @@
     {% for competition_item in group_tournaments %}
       <a
         class="competition-switcher__item{% if competition_item.id == tournament.id %} active{% endif %}"
-        href="{% url competition_route %}?competition={{ competition_item.id }}"
+        href="{% if competition_group_id %}{% url competition_route competition_group_id %}{% else %}{% url competition_route %}{% endif %}?competition={{ competition_item.id }}{% if view %}&amp;view={{ view }}{% endif %}"
         {% if competition_item.id == tournament.id %}aria-current="page"{% endif %}
       >
         {{ competition_item.name }}

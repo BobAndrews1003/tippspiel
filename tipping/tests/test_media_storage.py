@@ -69,7 +69,7 @@ class MediaStorageSettingsTests(SimpleTestCase):
             "print(json.dumps({"
             "'storage': settings.STORAGES['default'], "
             "'origin': settings.MEDIA_STORAGE_ORIGIN, "
-            "'images': settings.SECURE_CSP_REPORT_ONLY['img-src'], "
+            "'images': settings.SECURE_CSP['img-src'], "
             "'url': default_storage.url('groups/example.png')"
             "}, default=str))"
         )

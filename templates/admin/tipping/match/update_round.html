@@ -1,0 +1,53 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Admin</a> ›
+    <a href="{% url 'admin:tipping_match_changelist' %}">Spiele</a> › Spieltag pflegen
+  </div>
+{% endblock %}
+
+{% block content %}
+  <form method="get" class="module">
+    {{ select_form.as_p }}
+    <button type="submit">Spieltag laden</button>
+  </form>
+
+  {% if formset is not None %}
+    {% if formset.initial_forms %}
+      <p>Anstoßzeiten in der Zeitzone von Ecuador. Für das Ergebnis gilt die Wertungsregel in der jeweiligen Zeile.</p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="tournament" value="{{ select_form.tournament.value }}">
+        <input type="hidden" name="matchday" value="{{ select_form.matchday.value }}">
+        {{ formset.management_form }}
+        {{ formset.non_form_errors }}
+        <div class="results" style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Partie</th>
+                {% for field in formset.empty_form.visible_fields %}<th scope="col">{{ field.label }}</th>{% endfor %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for form in formset %}
+                <tr>
+                  <th scope="row">
+                    {{ form.instance }}
+                    {% for field in form.hidden_fields %}{{ field }}{{ field.errors }}{% endfor %}
+                    {{ form.non_field_errors }}
+                  </th>
+                  {% for field in form.visible_fields %}<td>{{ field }}{{ field.errors }}</td>{% endfor %}
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="submit-row"><input type="submit" class="default" value="Spieltag speichern"></div>
+      </form>
+    {% else %}
+      <p>Für diesen Spieltag sind noch keine Partien eingetragen.</p>
+    {% endif %}
+  {% endif %}
+{% endblock %}

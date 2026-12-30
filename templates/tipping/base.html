@@ -119,7 +119,7 @@
   {% include "tipping/_legal_footer.html" %}
 
   {% if messages %}
-    <script>
+    <script nonce="{{ csp_nonce }}">
       (function () {
         const backdrop = document.getElementById(
           "appMessageBackdrop"

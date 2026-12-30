@@ -68,7 +68,7 @@ Quellen: [veröffentlichte Paarungen](https://www.primicias.ec/deportes/ligapro/
   Wettbewerb.
 - Nach dem ersten vollständigen Tipp wird die Auswahl des betreffenden
   Wettbewerbs gesperrt.
-- `Pronosticar`, `Fecha actual` und die Spieltagsspalten lassen sich über
+- `Pronosticar`, `En vivo` und die Spieltagsspalten lassen sich über
   einen Wettbewerbsumschalter wechseln.
 - Die Gesamtpunkte und Spieltagssiege werden über alle ausgewählten
   Wettbewerbe gemeinsam geführt.

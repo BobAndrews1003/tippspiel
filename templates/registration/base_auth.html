@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="{% static 'app.css' %}">
 
   <!-- Minimal auth-only tweaks (keine Farben überschreiben) -->
-  <style>
+  <style nonce="{{ csp_nonce }}">
     .auth-wrap{
       min-height: calc(100vh - 24px);
       display:flex;

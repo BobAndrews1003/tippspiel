@@ -67,6 +67,10 @@
                   </span>
                 {% endif %}
 
+                {% if row.group.archived_at %}
+                  <span class="pill">Temporada archivada</span>
+                {% endif %}
+
                 {% if row.is_owner %}
                   <span class="pill">
                     Administrador
@@ -105,7 +109,7 @@
                 </strong>
               </div>
 
-              <div class="group-detail-row">
+              {% if not row.group.archived_at %}<div class="group-detail-row">
                 <span class="muted">
                   Código de invitación
                 </span>
@@ -123,7 +127,7 @@
                     Copiar
                   </button>
                 </div>
-              </div>
+              </div>{% endif %}
 
               {% if row.group.owner %}
                 <div class="group-detail-row">
@@ -142,6 +146,9 @@
             <!-- Gruppe aktivieren oder Status anzeigen -->
             <div class="group-card-actions">
 
+              {% if row.group.archived_at %}
+                <a class="btn" href="{% url 'group_standings' row.group.id %}">Ver tabla de la temporada</a>
+              {% else %}
               {% if not row.is_active %}
                 <form
                   method="post"
@@ -203,6 +210,7 @@
                 </form>
               {% endif %}
 
+              {% endif %}
             </div>
 
           </section>
@@ -247,7 +255,7 @@
 {% block extra_js %}
   {{ block.super }}
 
-  <script>
+  <script nonce="{{ csp_nonce }}">
     (function () {
       /*
        * Gruppencode kopieren

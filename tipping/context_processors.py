@@ -36,7 +36,7 @@ def active_group_context(request):
 
     memberships = (
         GroupMembership.objects
-        .filter(user=request.user)
+        .filter(user=request.user, group__archived_at__isnull=True)
         .select_related(
             "group__tournament",
             "group__branding",

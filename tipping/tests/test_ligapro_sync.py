@@ -17,6 +17,7 @@ from tipping.models import (
     GroupMembership,
     GroupStanding,
     Match,
+    Season,
     Prediction,
     Tournament,
 )
@@ -206,6 +207,30 @@ class LigaProSyncTests(TestCase):
             self.match.source_status,
             Match.SourceStatus.SCHEDULED,
         )
+
+    def test_rescheduled_match_requires_a_confirmed_kickoff(self):
+        postponed = self.parsed_fixture(status="Postponed", home_score="-", away_score="-")
+        sync_ligapro_matches(apply=True, fixtures=[postponed])
+        self.match.refresh_from_db()
+        self.assertEqual(self.match.source_status, Match.SourceStatus.POSTPONED)
+
+        unconfirmed = self.parsed_fixture(status="Fixture", time=None, home_score="-", away_score="-")
+        sync_ligapro_matches(apply=True, fixtures=[unconfirmed])
+        self.match.refresh_from_db()
+        self.assertIsNone(self.match.kickoff)
+
+        confirmed = self.parsed_fixture(status="Fixture", time="15:00:00", home_score="-", away_score="-")
+        sync_ligapro_matches(apply=True, fixtures=[confirmed])
+        self.match.refresh_from_db()
+        self.assertIsNotNone(self.match.kickoff)
+
+    def test_rejects_source_for_the_wrong_season(self):
+        self.tournament.season = Season.objects.create(name="Temporada 2027", year=2027)
+        self.tournament.save(update_fields=["season"])
+        with self.assertRaisesMessage(LigaProFeedError, "außerhalb der Saison 2027"):
+            sync_ligapro_matches(apply=True, fixtures=[self.parsed_fixture()])
+        self.match.refresh_from_db()
+        self.assertEqual(self.match.external_id, "")
 
     def test_finished_match_triggers_existing_automatic_evaluation(self):
         User = get_user_model()

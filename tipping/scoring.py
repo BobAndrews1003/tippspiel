@@ -189,7 +189,8 @@ def recalculate_points_for_match(
 
     predictions = list(
         Prediction.objects
-        .select_for_update()
+        # PostgreSQL must only lock predictions: the settings join can be NULL.
+        .select_for_update(of=("self",))
         .select_related(
             "group__scoring_settings",
         )

@@ -1,0 +1,30 @@
+{% extends "tipping/base.html" %}
+
+{% block title %}Invitación a {{ invited_group.name }}{% endblock %}
+
+{% block content %}
+  <div class="container">
+    <section class="card group-form-shell invitation-card">
+      <h1>{{ invited_group.name }}</h1>
+      <p class="muted">{{ invited_group.competition_names }}</p>
+
+      {% if is_member %}
+        <a class="btn primary" href="{% url 'group_tip_redirect' invited_group.id %}">Pronosticar</a>
+      {% elif not invited_group.join_enabled %}
+        <p>Este grupo no acepta nuevos participantes por ahora.</p>
+      {% elif request.user.is_authenticated %}
+        <form method="post" action="{% url 'join_group' %}">
+          {% csrf_token %}
+          <input type="hidden" name="code" value="{{ invited_group.join_code }}">
+          <input type="hidden" name="from_invitation" value="1">
+          <button type="submit" class="btn primary">Unirme a {{ invited_group.name }}</button>
+        </form>
+      {% else %}
+        <div class="groups-header-actions">
+          <a class="btn primary" href="{{ signup_url }}">Crear cuenta y unirme</a>
+          <a class="btn" href="{{ login_url }}">Ya tengo cuenta</a>
+        </div>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

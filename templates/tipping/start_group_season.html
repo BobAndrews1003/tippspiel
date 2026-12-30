@@ -1,0 +1,24 @@
+{% extends "tipping/base.html" %}
+
+{% block title %}Nueva temporada · {{ group.name }}{% endblock %}
+
+{% block content %}
+  <div class="container">
+    <section class="card group-form-shell invitation-card">
+      <a href="{% url 'group_detail' group.id %}">Volver a {{ group.name }}</a>
+      <h1>Nueva temporada</h1>
+      <p>Los miembros activos siguen en el grupo. La tabla y los pronósticos actuales se conservan en el historial. La nueva temporada empieza con cero puntos y la configuración del plan Free.</p>
+      {% if has_unfinished_fixtures %}
+        <p>Quedan partidos sin resultado. Podrás continuar cuando se hayan registrado sus resultados.</p>
+      {% elif not form.fields.tournaments.queryset %}
+        <p>Todavía no hay competiciones disponibles de una temporada posterior.</p>
+      {% else %}
+        <form method="post" class="form-grid">
+          {% csrf_token %}
+          {{ form.as_p }}
+          <button type="submit" class="btn primary">Empezar nueva temporada</button>
+        </form>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

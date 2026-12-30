@@ -44,7 +44,7 @@
 
             {% if bonus_tips_open %}
               <a
-                href="{% url 'bonus_tips' %}"
+                href="{% url 'group_bonus_tips' group.id %}"
                 class="btn small"
               >
                 Pronósticos especiales
@@ -54,7 +54,7 @@
             {% if matchday %}
               {% if prev_md %}
                 <a
-                  href="{% url 'tippen' %}?competition={{ tournament.id }}&md={{ prev_md }}"
+                  href="{{ tip_url }}?competition={{ tournament.id }}&md={{ prev_md }}"
                   class="btn small"
                   aria-label="Fecha anterior"
                 >
@@ -71,7 +71,7 @@
 
               {% if next_md %}
                 <a
-                  href="{% url 'tippen' %}?competition={{ tournament.id }}&md={{ next_md }}"
+                  href="{{ tip_url }}?competition={{ tournament.id }}&md={{ next_md }}"
                   class="btn small"
                   aria-label="Fecha siguiente"
                 >
@@ -93,7 +93,7 @@
       </div>
     </section>
 
-    {% include "tipping/_competition_switcher.html" with competition_route="tippen" %}
+    {% include "tipping/_competition_switcher.html" with competition_route="group_tip_redirect" competition_group_id=group.id %}
 
 
     <!-- =====================================================
@@ -104,7 +104,7 @@
 
       <form
         method="post"
-        action="{% url 'tippen' %}?competition={{ tournament.id }}&md={{ matchday }}"
+        action="{{ tip_url }}?competition={{ tournament.id }}&amp;md={{ matchday }}"
         class="tip-entry-form"
       >
         {% csrf_token %}
@@ -135,16 +135,18 @@
 
               <div class="tip-match-meta">
 
-                {% if row.match.kickoff %}
+                {% if row.match.kickoff and row.match.source_status != "postponed" and row.match.source_status != "cancelled" %}
                   <time datetime="{{ row.match.kickoff|date:'c' }}">
                     {{ row.match.kickoff|date:"d/m/Y · H:i" }}
                   </time>
                 {% endif %}
 
-                {% if row.is_locked %}
-                  <span class="tip-match-status tip-match-status--locked">
-                    Cerrado
-                  </span>
+                {% if row.match.source_status == "cancelled" %}
+                  <span class="tip-match-status tip-match-status--locked">Cancelado</span>
+                {% elif row.match.source_status == "postponed" %}
+                  <span class="tip-match-status tip-match-status--locked">Aplazado</span>
+                {% elif row.is_locked %}
+                  <span class="tip-match-status tip-match-status--locked">Cerrado</span>
                 {% elif not row.match.kickoff %}
                   <span class="tip-match-status">Horario por confirmar</span>
                 {% else %}
@@ -155,6 +157,9 @@
 
               </div>
 
+              {% if row.match.show_result_basis %}
+                <p class="muted small">Puntuación: {{ row.match.get_result_basis_display }}</p>
+              {% endif %}
 
               <!-- Spielpaarung -->
 

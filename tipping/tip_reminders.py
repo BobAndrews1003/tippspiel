@@ -8,18 +8,16 @@ import logging
 from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
-from django.db.models import Q
+from django.db import transaction
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 
 from .models import (
-    GroupMembership,
-    Match,
-    Prediction,
     TipReminderDelivery,
     UserProfile,
 )
+from .pending_predictions import match_tip_url, open_matches, pending_predictions_by_user
 from .tournament_stages import matchday_label_for_match
 
 
@@ -88,6 +86,7 @@ def _build_sections(
         grouped[
             (
                 membership.group_id,
+                match.tournament_id,
                 match.matchday,
             )
         ].append(
@@ -112,19 +111,11 @@ def _build_sections(
             ),
         )
         matchday = matches[0].matchday
-        path = reverse(
-            "group_tip_redirect",
-            args=[
-                membership.group_id,
-            ],
-        )
-
-        if matchday is not None:
-            path = f"{path}?md={matchday}"
 
         sections.append(
             {
                 "group": membership.group,
+                "tournament": matches[0].tournament,
                 "matchday": matchday,
                 "matchday_label": (
                     matchday_label_for_match(
@@ -132,7 +123,7 @@ def _build_sections(
                     )
                 ),
                 "matches": matches,
-                "tip_url": _absolute_url(path),
+                "tip_url": _absolute_url(match_tip_url(membership.group_id, matches[0])),
             }
         )
 
@@ -212,8 +203,8 @@ def send_due_tip_reminders(
     """
     Versendet eine gebündelte Erinnerung je Nutzer.
 
-    Ein Versand wird erst nach erfolgreicher Übergabe an das
-    E-Mail-Backend pro Nutzer, Gruppe und Spiel protokolliert.
+    Reservierungen werden vor dem Versand gespeichert. Bei unklarem
+    Ausgang bleibt die Reservierung bestehen, um Doppelversand zu vermeiden.
     """
 
     feature_enabled = bool(
@@ -244,13 +235,7 @@ def send_due_tip_reminders(
     )
 
     candidate_matches = list(
-        Match.objects
-        .filter(
-            kickoff__gt=current_time,
-            kickoff__lte=reminder_deadline,
-            home_score__isnull=True,
-            away_score__isnull=True,
-        )
+        open_matches(current_time, reminder_deadline)
         .select_related(
             "tournament",
             "stage",
@@ -298,109 +283,13 @@ def send_due_tip_reminders(
             failures=0,
         )
 
-    matches_by_tournament = defaultdict(list)
-
-    for match in candidate_matches:
-        matches_by_tournament[
-            match.tournament_id
-        ].append(match)
-
-    memberships = list(
-        GroupMembership.objects
-        .filter(
-            user_id__in=user_ids,
-        )
-        .filter(
-            Q(
-                group__tournament_id__in=(
-                    matches_by_tournament.keys()
-                )
-            )
-            | Q(
-                group__tournament_selections__tournament_id__in=(
-                    matches_by_tournament.keys()
-                )
-            )
-        )
-        .select_related(
-            "group",
-            "group__tournament",
-        )
-        .prefetch_related(
-            "group__tournament_selections",
-        )
-        .distinct()
-        .order_by("user_id", "group_id")
+    already_claimed = TipReminderDelivery.objects.filter(
+        user_id__in=user_ids,
+        match_id__in=[match.id for match in candidate_matches],
+    ).values_list("user_id", "group_id", "match_id")
+    pending_by_user = pending_predictions_by_user(
+        candidate_matches, user_ids, exclude_deliveries=already_claimed,
     )
-    group_ids = {
-        membership.group_id
-        for membership in memberships
-    }
-    match_ids = {
-        match.id
-        for match in candidate_matches
-    }
-
-    complete_predictions = set(
-        Prediction.objects
-        .filter(
-            user_id__in=user_ids,
-            group_id__in=group_ids,
-            match_id__in=match_ids,
-            pred_home__isnull=False,
-            pred_away__isnull=False,
-        )
-        .values_list(
-            "user_id",
-            "group_id",
-            "match_id",
-        )
-    )
-
-    delivered = set(
-        TipReminderDelivery.objects
-        .filter(
-            user_id__in=user_ids,
-            group_id__in=group_ids,
-            match_id__in=match_ids,
-        )
-        .values_list(
-            "user_id",
-            "group_id",
-            "match_id",
-        )
-    )
-
-    pending_by_user = defaultdict(list)
-
-    for membership in memberships:
-        for tournament_id in (
-            membership.group.selected_tournament_ids()
-        ):
-            for match in matches_by_tournament.get(
-                tournament_id,
-                [],
-            ):
-                key = (
-                    membership.user_id,
-                    membership.group_id,
-                    match.id,
-                )
-
-                if (
-                    key in complete_predictions
-                    or key in delivered
-                ):
-                    continue
-
-                pending_by_user[
-                    membership.user_id
-                ].append(
-                    (
-                        membership,
-                        match,
-                    )
-                )
 
     due_deliveries = sum(
         len(items)
@@ -428,41 +317,44 @@ def send_due_tip_reminders(
             continue
 
         try:
+            reserved_items = []
+            delivery_ids = []
+            with transaction.atomic():
+                for membership, match in pending_items:
+                    delivery, created = TipReminderDelivery.objects.get_or_create(
+                        user_id=user_id,
+                        group_id=membership.group_id,
+                        match_id=match.id,
+                        defaults={"status": TipReminderDelivery.Status.RESERVED},
+                    )
+                    if created:
+                        reserved_items.append((membership, match))
+                        delivery_ids.append(delivery.pk)
+
+            if not delivery_ids:
+                continue
+
+            deliveries = TipReminderDelivery.objects.filter(pk__in=delivery_ids)
             sent = _send_user_reminder(
                 email=email,
                 user=users_by_id[user_id],
-                pending_items=pending_items,
+                pending_items=reserved_items,
             )
 
             if not sent:
+                deliveries.delete()
                 failures += 1
                 logger.error(
-                    "Tipperinnerung wurde vom "
-                    "E-Mail-Backend nicht versendet "
-                    "(user_id=%s).",
+                    "Tipperinnerung wurde vom E-Mail-Backend nicht versendet (user_id=%s).",
                     user_id,
                 )
                 continue
 
-            deliveries = [
-                TipReminderDelivery(
-                    user_id=user_id,
-                    group_id=(
-                        membership.group_id
-                    ),
-                    match_id=match.id,
-                )
-                for membership, match
-                in pending_items
-            ]
-            TipReminderDelivery.objects.bulk_create(
-                deliveries,
-                ignore_conflicts=True,
+            deliveries_created += deliveries.update(
+                status=TipReminderDelivery.Status.SENT,
+                sent_at=timezone.now(),
             )
             recipients += 1
-            deliveries_created += len(
-                deliveries
-            )
 
         except Exception:
             failures += 1

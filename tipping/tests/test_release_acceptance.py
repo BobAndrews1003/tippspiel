@@ -168,7 +168,7 @@ class ReleaseAcceptanceTests(TestCase):
         )
 
         owner_tip_response = self.client.post(
-            f"{reverse('tippen')}?md=1",
+            f"{reverse('group_tip_redirect', args=[group.id])}?md=1",
             {
                 f"pred_home_{match.pk}": "2",
                 f"pred_away_{match.pk}": "1",
@@ -223,7 +223,7 @@ class ReleaseAcceptanceTests(TestCase):
         )
 
         member_tip_response = self.client.post(
-            f"{reverse('tippen')}?md=1",
+            f"{reverse('group_tip_redirect', args=[group.id])}?md=1",
             {
                 f"pred_home_{match.pk}": "1",
                 f"pred_away_{match.pk}": "0",
@@ -303,7 +303,7 @@ class ReleaseAcceptanceTests(TestCase):
         )
         self.assertContains(
             matchday_response,
-            "Vista por fecha – Fecha 1",
+            "En vivo – Fecha 1",
         )
         self.assertContains(
             matchday_response,

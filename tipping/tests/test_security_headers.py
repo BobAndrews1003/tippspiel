@@ -1,3 +1,5 @@
+import re
+
 from django.template.loader import get_template
 from django.test import TestCase
 from django.urls import reverse
@@ -5,7 +7,7 @@ from django.urls import reverse
 
 class SecurityHeaderTests(TestCase):
 
-    def test_csp_report_only_header_is_present(self):
+    def test_csp_is_enforced_with_request_nonce(self):
         response = self.client.get(
             reverse("account_login")
         )
@@ -16,13 +18,13 @@ class SecurityHeaderTests(TestCase):
         )
 
         policy = response.headers.get(
-            "Content-Security-Policy-Report-Only",
+            "Content-Security-Policy",
             "",
         )
 
         self.assertTrue(
             policy,
-            "CSP Report-Only Header fehlt.",
+            "CSP-Header fehlt.",
         )
 
         self.assertIn(
@@ -38,6 +40,15 @@ class SecurityHeaderTests(TestCase):
         self.assertIn(
             "frame-ancestors 'none'",
             policy,
+        )
+
+        nonces = re.findall(r'nonce="([^"]+)"', response.content.decode())
+        self.assertTrue(nonces)
+        self.assertEqual(len(set(nonces)), 1)
+        self.assertIn(f"script-src 'self' 'nonce-{nonces[0]}'", policy)
+        self.assertNotIn(
+            nonces[0],
+            self.client.get(reverse("account_login")).headers["Content-Security-Policy"],
         )
 
     def test_rate_limit_template_exists(self):

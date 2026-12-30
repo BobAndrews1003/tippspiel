@@ -20,7 +20,12 @@
             Tabla general
           </h1>
 
-          {% if shown_matchdays %}
+          {% if group.archived_at %}
+            <p class="muted small">Temporada archivada · {{ group.competition_names }}</p>
+            <a href="{% url 'my_groups' %}">Mis grupos</a>
+          {% elif view == "resumen" %}
+            <div class="muted small">{{ group.name }} · {{ group.competition_names }}</div>
+          {% elif shown_matchdays %}
             <div class="muted small">
               {{ tournament.name }} · Vista actual:
               {{ shown_first_label }} – {{ shown_last_label }}
@@ -41,12 +46,12 @@
 
         <!-- Navigation zwischen Spieltagsfenstern -->
 
-        <div class="toolbar-nav">
+        {% if view != "resumen" %}<div class="toolbar-nav">
 
           {% if prev_from is not None %}
             <a
               class="btn small"
-              href="{% url 'tabelle' %}?competition={{ tournament.id }}&view={{ view }}&from={{ prev_from }}&count={{ count }}{% if page_obj %}&page={{ page_obj.number }}{% endif %}"
+              href="{% url 'group_standings' group.id %}?competition={{ tournament.id }}&view={{ view }}&from={{ prev_from }}&count={{ count }}{% if page_obj %}&page={{ page_obj.number }}{% endif %}"
               aria-label="Fechas anteriores"
             >
               ◀
@@ -63,7 +68,7 @@
           {% if next_from is not None %}
             <a
               class="btn small"
-              href="{% url 'tabelle' %}?competition={{ tournament.id }}&view={{ view }}&from={{ next_from }}&count={{ count }}{% if page_obj %}&page={{ page_obj.number }}{% endif %}"
+              href="{% url 'group_standings' group.id %}?competition={{ tournament.id }}&view={{ view }}&from={{ next_from }}&count={{ count }}{% if page_obj %}&page={{ page_obj.number }}{% endif %}"
               aria-label="Siguientes fechas"
             >
               ▶
@@ -77,17 +82,24 @@
             </span>
           {% endif %}
 
-        </div>
+        </div>{% endif %}
       </div>
     </section>
 
-    {% include "tipping/_competition_switcher.html" with competition_route="tabelle" %}
+    {% if view != "resumen" %}
+      {% include "tipping/_competition_switcher.html" with competition_route="group_standings" competition_group_id=group.id %}
+    {% endif %}
 
     <!-- =====================================================
          TABS
          ===================================================== -->
 
     <div class="tabs-modern">
+      <a
+        href="{% url 'group_standings' group.id %}?competition={{ tournament.id }}"
+        class="tab-modern{% if view == 'resumen' %} active{% endif %}"
+        {% if view == 'resumen' %}aria-current="page"{% endif %}
+      >Resumen</a>
 
       <a
         class="
@@ -96,7 +108,7 @@
             active
           {% endif %}
         "
-        href="{% url 'tabelle' %}?competition={{ tournament.id }}&view=mdpoints&from={{ from_idx }}&count={{ count }}{% if page_obj %}&page={{ page_obj.number }}{% endif %}"
+        href="{% url 'group_standings' group.id %}?competition={{ tournament.id }}&view=mdpoints&from={{ from_idx }}&count={{ count }}{% if page_obj %}&page={{ page_obj.number }}{% endif %}"
       >
         Puntos por fecha
       </a>
@@ -108,7 +120,7 @@
             active
           {% endif %}
         "
-        href="{% url 'tabelle' %}?competition={{ tournament.id }}&view=ranks&from={{ from_idx }}&count={{ count }}{% if page_obj %}&page={{ page_obj.number }}{% endif %}"
+        href="{% url 'group_standings' group.id %}?competition={{ tournament.id }}&view=ranks&from={{ from_idx }}&count={{ count }}{% if page_obj %}&page={{ page_obj.number }}{% endif %}"
       >
         Posiciones
       </a>
@@ -120,7 +132,7 @@
             active
           {% endif %}
         "
-        href="{% url 'tabelle' %}?competition={{ tournament.id }}&view=rankdiff&from={{ from_idx }}&count={{ count }}{% if page_obj %}&page={{ page_obj.number }}{% endif %}"
+        href="{% url 'group_standings' group.id %}?competition={{ tournament.id }}&view=rankdiff&from={{ from_idx }}&count={{ count }}{% if page_obj %}&page={{ page_obj.number }}{% endif %}"
       >
         Diferencia
       </a>
@@ -131,7 +143,7 @@
          ERKLÄRUNG DER AUSGEWÄHLTEN ANSICHT
          ===================================================== -->
 
-    <section class="table-view-description">
+    {% if view != "resumen" %}<section class="table-view-description">
 
       <div
         class="table-view-description-icon"
@@ -183,13 +195,13 @@
         </p>
 
       </div>
-    </section>
+    </section>{% endif %}
 
     <!-- =====================================================
          TABELLE
          ===================================================== -->
 
-    <section class="card table-card">
+    <section class="card table-card{% if view == 'resumen' %} standings-summary{% endif %}">
 
       <div class="tablewrap-modern">
 
@@ -234,7 +246,10 @@
                 </th>
               {% endfor %}
 
-              <th class="sticky-right total">
+              {% if view == "resumen" %}
+                <th scope="col">Puntos</th>
+                <th scope="col">Victorias</th>
+              {% else %}<th class="sticky-right total">
 
                 <span class="table-matchday-heading-label">
                   Acumulado
@@ -244,7 +259,7 @@
                   Puntos · victorias
                 </span>
 
-              </th>
+              </th>{% endif %}
 
             </tr>
           </thead>
@@ -270,7 +285,7 @@
                 <td class="sticky-left name">
 
                   <a
-                    href="{% url 'user_stats' row.user.id %}"
+                    href="{% url 'group_user_stats' group.id row.user.id %}"
                     class="table-user-link table-user-with-avatar"
                   >
 
@@ -360,7 +375,10 @@
                   </td>
                 {% endfor %}
 
-                <td class="sticky-right total">
+                {% if view == "resumen" %}
+                  <td><strong>{{ row.total }}</strong></td>
+                  <td>{{ row.matchday_wins }}</td>
+                {% else %}<td class="sticky-right total">
 
                   <strong>
                     {{ row.total }}
@@ -382,14 +400,14 @@
                     </span>
                   {% endif %}
 
-                </td>
+                </td>{% endif %}
 
               </tr>
 
             {% empty %}
 
               <tr>
-                <td colspan="{{ shown_matchdays|length|add:'3' }}">
+                <td colspan="{% if view == 'resumen' %}4{% else %}{{ shown_matchdays|length|add:'3' }}{% endif %}">
                   <span class="muted">
                     Todavía no hay participantes en este grupo.
                   </span>
@@ -417,7 +435,7 @@
           {% if page_obj.has_previous %}
             <a
               class="btn small"
-              href="?view={{ view }}&from={{ from_idx }}&count={{ count }}&page={{ page_obj.previous_page_number }}"
+              href="?competition={{ tournament.id }}&amp;view={{ view }}&amp;from={{ from_idx }}&amp;count={{ count }}&amp;page={{ page_obj.previous_page_number }}"
               rel="prev"
             >
               Anterior
@@ -439,7 +457,7 @@
           {% if page_obj.has_next %}
             <a
               class="btn small"
-              href="?view={{ view }}&from={{ from_idx }}&count={{ count }}&page={{ page_obj.next_page_number }}"
+              href="?competition={{ tournament.id }}&amp;view={{ view }}&amp;from={{ from_idx }}&amp;count={{ count }}&amp;page={{ page_obj.next_page_number }}"
               rel="next"
             >
               Siguiente

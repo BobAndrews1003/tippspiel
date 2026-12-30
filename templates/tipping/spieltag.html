@@ -3,13 +3,7 @@
 {% load user_tags %}
 
 {% block title %}
-  {% if tab == "bonus" %}
-    Pronósticos especiales · {{ group.name }}
-  {% elif matchday %}
-    {{ matchday_label }} · {{ group.name }}
-  {% else %}
-    Fecha actual · {{ group.name }}
-  {% endif %}
+  En vivo · {% if tab == "bonus" %}Pronósticos especiales · {% elif matchday %}{{ matchday_label }} · {% endif %}{{ group.name }}
 {% endblock %}
 
 {% block content %}
@@ -54,7 +48,7 @@
 
           {% elif matchday %}
             <h1 style="margin:0 0 6px;">
-              Vista por fecha – {{ matchday_label }}
+              En vivo – {{ matchday_label }}
             </h1>
 
             <div class="muted small">
@@ -70,7 +64,7 @@
 
           {% else %}
             <h1 style="margin:0 0 6px;">
-              Fecha actual
+              En vivo
             </h1>
 
             <div class="muted small">
@@ -96,7 +90,7 @@
               <optgroup label="Fechas">
                 {% for option in matchday_options %}
                   <option
-                    value="{% url 'spieltag' %}?competition={{ tournament.id }}&tab=matches&md={{ option.number }}"
+                    value="{% url 'group_matchday' group.id %}?competition={{ tournament.id }}&tab=matches&md={{ option.number }}"
                     {% if tab != "bonus" and option.number == matchday %}
                       selected
                     {% endif %}
@@ -108,7 +102,7 @@
 
               <optgroup label="Especiales">
                 <option
-                  value="{% url 'spieltag' %}?competition={{ tournament.id }}&tab=bonus{% if matchday %}&md={{ matchday }}{% endif %}"
+                  value="{% url 'group_matchday' group.id %}?competition={{ tournament.id }}&tab=bonus{% if matchday %}&md={{ matchday }}{% endif %}"
                   {% if tab == "bonus" %}
                     selected
                   {% endif %}
@@ -125,7 +119,7 @@
               {% if prev_md %}
                 <a
                   class="btn small"
-                  href="{% url 'spieltag' %}?competition={{ tournament.id }}&tab=matches&md={{ prev_md }}"
+                  href="{% url 'group_matchday' group.id %}?competition={{ tournament.id }}&tab=matches&md={{ prev_md }}"
                   aria-label="Fecha anterior"
                 >
                   ◀
@@ -142,7 +136,7 @@
               {% if next_md %}
                 <a
                   class="btn small"
-                  href="{% url 'spieltag' %}?competition={{ tournament.id }}&tab=matches&md={{ next_md }}"
+                  href="{% url 'group_matchday' group.id %}?competition={{ tournament.id }}&tab=matches&md={{ next_md }}"
                   aria-label="Siguiente fecha"
                 >
                   ▶
@@ -163,7 +157,7 @@
       </div>
     </section>
 
-    {% include "tipping/_competition_switcher.html" with competition_route="spieltag" %}
+    {% include "tipping/_competition_switcher.html" with competition_route="group_matchday" competition_group_id=group.id %}
 
     <!-- =====================================================
          BONUSTIPPS
@@ -233,7 +227,7 @@
 
                   <td class="sticky-left name">
                     <a
-                      href="{% url 'user_stats' row.user.id %}"
+                      href="{% url 'group_user_stats' group.id row.user.id %}"
                       class="table-user-link table-user-with-avatar"
                     >
                       <span
@@ -347,7 +341,7 @@
             {% if page_obj.has_previous %}
               <a
                 class="btn small"
-                href="?tab=bonus{% if matchday %}&md={{ matchday }}{% endif %}&page={{ page_obj.previous_page_number }}"
+                href="?competition={{ tournament.id }}&amp;tab=bonus{% if matchday %}&amp;md={{ matchday }}{% endif %}&amp;page={{ page_obj.previous_page_number }}"
                 rel="prev"
               >
                 Anterior
@@ -369,7 +363,7 @@
             {% if page_obj.has_next %}
               <a
                 class="btn small"
-                href="?tab=bonus{% if matchday %}&md={{ matchday }}{% endif %}&page={{ page_obj.next_page_number }}"
+                href="?competition={{ tournament.id }}&amp;tab=bonus{% if matchday %}&amp;md={{ matchday }}{% endif %}&amp;page={{ page_obj.next_page_number }}"
                 rel="next"
               >
                 Siguiente
@@ -417,7 +411,7 @@
 
           {% if not bonus_reveal %}
             <a
-              href="{% url 'bonus_tips' %}"
+              href="{% url 'group_bonus_tips' group.id %}"
               class="btn primary"
             >
               Editar mis pronósticos especiales
@@ -472,12 +466,21 @@
                               EN VIVO
                             </span>
                           {% endif %}
+                        {% elif header.match.source_status == "live" %}
+                          <span class="live-score-badge">EN VIVO</span>
+                        {% elif header.match.source_status == "cancelled" %}
+                          Cancelado
+                        {% elif header.match.source_status == "postponed" %}
+                          Aplazado
                         {% elif header.match.kickoff %}
                           {{ header.match.kickoff|date:"d.m H:i" }}
                         {% else %}
                           Horario por confirmar
                         {% endif %}
                       </div>
+                      {% if header.match.show_result_basis %}
+                        <div class="muted small">{{ header.match.get_result_basis_display }}</div>
+                      {% endif %}
                     </th>
                   {% endfor %}
 
@@ -503,7 +506,7 @@
 
                     <td class="sticky-left name">
                       <a
-                        href="{% url 'user_stats' row.user.id %}"
+                        href="{% url 'group_user_stats' group.id row.user.id %}"
                         class="table-user-link table-user-with-avatar"
                       >
                         <span
@@ -589,7 +592,7 @@
               {% if page_obj.has_previous %}
                 <a
                   class="btn small"
-                  href="?tab=matches&md={{ matchday }}&page={{ page_obj.previous_page_number }}"
+                  href="?competition={{ tournament.id }}&amp;tab=matches&amp;md={{ matchday }}&amp;page={{ page_obj.previous_page_number }}"
                   rel="prev"
                 >
                   Anterior
@@ -611,7 +614,7 @@
               {% if page_obj.has_next %}
                 <a
                   class="btn small"
-                  href="?tab=matches&md={{ matchday }}&page={{ page_obj.next_page_number }}"
+                  href="?competition={{ tournament.id }}&amp;tab=matches&amp;md={{ matchday }}&amp;page={{ page_obj.next_page_number }}"
                   rel="next"
                 >
                   Siguiente
@@ -656,28 +659,21 @@
 {% block extra_js %}
   {{ block.super }}
 
-  <script>
+  <script nonce="{{ csp_nonce }}">
     (function () {
       const selector = document.getElementById(
         "matchdayPageSelector"
       );
 
-      if (!selector) {
-        return;
+      if (selector) {
+        selector.addEventListener("change", function () {
+          if (selector.value) {
+            window.location.href = selector.value;
+          }
+        });
       }
 
-      selector.addEventListener(
-        "change",
-        function () {
-          const targetUrl = selector.value;
-
-          if (targetUrl) {
-            window.location.href = targetUrl;
-          }
-        }
-      );
-
-      {% if has_live_matches %}
+      {% if refresh_live_matchday %}
         window.setTimeout(
           function () {
             window.location.reload();

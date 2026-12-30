@@ -1664,6 +1664,8 @@ tr.me td.sticky-right{ background: rgba(78,161,255,.16); }
 }
 
 .nav-drawer-title{
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 900;
   font-size: 15px;
   margin-bottom: 2px;
@@ -1728,6 +1730,109 @@ tr.me td.sticky-right{ background: rgba(78,161,255,.16); }
   border-bottom: 0;
 }
 
+.nav-account-summary{
+  min-height: 48px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.nav-account-summary::-webkit-details-marker{
+  display: none;
+}
+
+.nav-account-identity{
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.nav-account-identity .muted{
+  font-weight: normal;
+}
+
+.nav-account-chevron{
+  flex: 0 0 8px;
+  height: 8px;
+  margin: 0 3px 4px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+}
+
+.nav-account-settings[open] .nav-account-chevron{
+  margin-bottom: -4px;
+  transform: rotate(225deg);
+}
+
+.nav-account-options{
+  margin-top: 8px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--border);
+}
+
+.nav-account-email{
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.nav-account-summary:focus-visible{
+  outline: 2px solid var(--brand-text);
+  outline-offset: 2px;
+}
+
+.nav-account-logout{
+  display: flex;
+  justify-content: flex-end;
+}
+
+.invitation-card{
+  max-width: 620px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.puntero-table-page .standings-summary table{
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+}
+
+.standings-summary td,
+.standings-summary th{
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.standings-summary .sticky-left{
+  position: static;
+  min-width: 0;
+}
+
+.standings-summary .pos{
+  width: 12%;
+}
+
+.standings-summary .name{
+  width: 43%;
+}
+
+.standings-summary .table-user-link{
+  display: inline-flex;
+  max-width: 100%;
+}
+
+@media (max-width: 540px){
+  .puntero-table-page .standings-summary td,
+  .puntero-table-page .standings-summary th{
+    padding-inline: 8px;
+  }
+
+  .standings-summary .table-user-avatar{
+    display: none;
+  }
+}
+
 /* Make selects look like app inputs */
 .nav-account select,
 .nav-drawer select{
@@ -1775,14 +1880,6 @@ tr.me td.sticky-right{ background: rgba(78,161,255,.16); }
   justify-content: center;
 }
 
-/* User row + logout */
-.nav-userrow{
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
 .nav-logout{
   appearance: none;
   border: 1px solid rgba(255,255,255,.14);
@@ -1798,11 +1895,43 @@ tr.me td.sticky-right{ background: rgba(78,161,255,.16); }
   border-color: rgba(255,107,107,.55);
 }
 
-/* Desktop tweaks (keep same behavior, just nicer proportions) */
 @media (min-width: 900px){
   .nav-inner{ padding: 12px 16px; }
   .nav-drawer, .nav-account{ width: 420px; }
   .nav-title{ font-size: 17px; }
+}
+
+@media (min-width: 1024px){
+  .nav--with-sidebar{
+    backdrop-filter: none;
+  }
+
+  .nav--with-sidebar,
+  body > .nav--with-sidebar ~ main,
+  .nav--with-sidebar ~ .site-legal-footer{
+    --sidebar-width: 236px;
+    margin-inline-start: var(--sidebar-width);
+    width: calc(100% - var(--sidebar-width));
+  }
+
+  .nav--with-sidebar .nav-drawer{
+    width: var(--sidebar-width);
+    border-width: 0 1px 0 0;
+    box-shadow: none;
+    transform: none;
+    transition: none;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .nav--with-sidebar [data-nav-toggle="drawer"],
+  .nav--with-sidebar .nav-drawer [data-nav-close]{
+    display: none;
+  }
+
+  .nav--with-sidebar .nav-drawer .nav-link{
+    min-height: 42px;
+  }
 }
 
 /* =========================================================
@@ -6412,7 +6541,7 @@ textarea:focus,
 
 
 /* =========================================================
-   PUNTERO – TABLA POR FECHA + TABLA GENERAL
+   PUNTERO – EN VIVO + TABLA GENERAL
    ========================================================= */
 
 

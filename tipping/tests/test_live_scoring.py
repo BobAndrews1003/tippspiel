@@ -109,6 +109,28 @@ class LiveScoringViewTests(TestCase):
         self.assertContains(response, "EN VIVO")
         self.assertContains(response, "window.location.reload()")
 
+    def test_live_round_precedes_scheduled_round_on_en_vivo(self):
+        Match.objects.create(
+            tournament=self.tournament,
+            home_team="Barcelona",
+            away_team="Emelec",
+            kickoff=timezone.now() + timedelta(days=5),
+            matchday=2,
+        )
+        self.assertEqual(self.client.get(reverse("spieltag")).context["matchday"], 1)
+        self.assertEqual(self.client.get(reverse("tippen")).context["matchday"], 2)
+        explicit = self.client.get(reverse("spieltag"), {"md": 2})
+        self.assertEqual(explicit.context["matchday"], 2)
+
+    def test_suspended_match_does_not_reveal_other_users_tips(self):
+        for status in (Match.SourceStatus.CANCELLED, Match.SourceStatus.POSTPONED):
+            with self.subTest(status=status):
+                Match.objects.filter(pk=self.match.pk).update(source_status=status)
+                response = self.client.get(reverse("spieltag"), {"md": 1})
+                rows = {row["user"].id: row for row in response.context["table_rows"]}
+                self.assertIsNone(rows[self.user_tendency.id]["cells"][0]["pred"])
+                self.assertIsNotNone(rows[self.user_exact.id]["cells"][0]["pred"])
+
     def test_live_points_do_not_change_persisted_overall_standing(self):
         self.exact_prediction.refresh_from_db()
         self.tendency_prediction.refresh_from_db()

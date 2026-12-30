@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from urllib.parse import urlencode, urlsplit
 
 from typing import Optional
 
@@ -12,6 +13,7 @@ from .bonus_scoring import (
 
 from django.conf import settings
 from django.core.paginator import Paginator
+from django.core.exceptions import ValidationError
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth import logout
@@ -26,7 +28,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 from django.views.decorators.cache import never_cache
-from django.urls import reverse
+from django.urls import Resolver404, resolve, reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from .forms import (
@@ -36,6 +38,7 @@ from .forms import (
     GroupCreateForm,
     GroupScoringSettingsForm,
     GroupSettingsForm,
+    NextSeasonForm,
     TipReminderSettingsForm,
 )
 from .advanced_stats import build_advanced_group_stats
@@ -54,6 +57,7 @@ from .group_scoring import (
     ensure_group_scoring_settings,
     scoring_values_for_group,
 )
+from .group_seasons import has_unfinished_fixtures, start_next_season
 from .membership_processing import (
     rebuild_group_after_membership_change,
 )
@@ -359,34 +363,6 @@ def notification_settings(request):
     )
 
 
-@login_required
-@require_safe
-def group_tip_redirect(
-    request,
-    group_id: int,
-):
-    membership = get_object_or_404(
-        GroupMembership,
-        user=request.user,
-        group_id=group_id,
-    )
-
-    request.session["active_group_id"] = (
-        membership.group_id
-    )
-
-    matchday = _parse_positive_database_id(
-        request.GET.get("md")
-    )
-
-    target = reverse("tippen")
-
-    if matchday is not None:
-        target = f"{target}?md={matchday}"
-
-    return redirect(target)
-
-
 def _parse_positive_database_id(value):
     """
     Akzeptiert ausschließlich positive ASCII-Dezimalzahlen,
@@ -522,7 +498,7 @@ def _require_active_membership(request) -> Optional[GroupMembership]:
     if active_group_id:
         membership = (
             GroupMembership.objects
-            .filter(user=request.user, group_id=active_group_id)
+            .filter(user=request.user, group_id=active_group_id, group__archived_at__isnull=True)
             .select_related("group__tournament")
             .first()
         )
@@ -532,7 +508,7 @@ def _require_active_membership(request) -> Optional[GroupMembership]:
     # 2) Fallback: erste Membership nehmen
     membership = (
         GroupMembership.objects
-        .filter(user=request.user)
+        .filter(user=request.user, group__archived_at__isnull=True)
         .select_related("group__tournament")
         .order_by("id")
         .first()
@@ -543,6 +519,23 @@ def _require_active_membership(request) -> Optional[GroupMembership]:
 
     # 3) Keine Gruppe vorhanden
     return None
+
+
+def _require_group_membership(request, group_id):
+    if group_id is None:
+        return _require_active_membership(request)
+    return get_object_or_404(
+        GroupMembership.objects.select_related("group__tournament"),
+        user=request.user,
+        group_id=group_id,
+    )
+
+
+def _lock_playing_group(group_id):
+    return Group.objects.select_for_update().filter(
+        pk=group_id,
+        archived_at__isnull=True,
+    ).first()
 
 
 def _group_tournament_choices(group: Group) -> list[Tournament]:
@@ -561,6 +554,8 @@ def _group_tournament_choices(group: Group) -> list[Tournament]:
 def _selected_group_tournament(
     request: HttpRequest,
     group: Group,
+    *,
+    prefer_live: bool = False,
 ) -> tuple[Tournament, list[Tournament]]:
     """Wählt einen gültigen Wettbewerb der aktiven Gruppe aus."""
 
@@ -571,20 +566,34 @@ def _selected_group_tournament(
     }
     raw_competition_id = request.GET.get("competition")
 
-    try:
-        requested_id = int(raw_competition_id)
-    except (TypeError, ValueError):
-        requested_id = None
+    requested_id = _parse_positive_database_id(raw_competition_id)
 
     if requested_id in tournaments_by_id:
         return tournaments_by_id[requested_id], tournaments
 
-    next_tournament_id = (
-        Match.objects
-        .filter(
-            tournament_id__in=tournaments_by_id,
-            kickoff__gte=timezone.now(),
+    fixtures = Match.objects.filter(tournament_id__in=tournaments_by_id)
+    if prefer_live and len(tournaments) > 1:
+        live_tournament_id = (
+            fixtures.filter(
+                source_status=Match.SourceStatus.LIVE,
+                home_score__isnull=True,
+                away_score__isnull=True,
+                matchday__isnull=False,
+            )
+            .order_by(F("kickoff").asc(nulls_last=True), "id")
+            .values_list("tournament_id", flat=True)
+            .first()
         )
+        if live_tournament_id is not None:
+            return tournaments_by_id[live_tournament_id], tournaments
+
+    next_tournament_id = (
+        fixtures.filter(
+            kickoff__gte=timezone.now(),
+            home_score__isnull=True,
+            away_score__isnull=True,
+        )
+        .exclude(source_status__in=Match.BLOCKED_TIP_STATUSES)
         .order_by("kickoff", "id")
         .values_list("tournament_id", flat=True)
         .first()
@@ -599,53 +608,37 @@ def _selected_group_tournament(
 
 
 
-def _get_selected_matchday(request, tournament, now):
-    """
-    Default:
-      - wenn es zukünftige Spiele gibt: matchday des nächsten zukünftigen Spiels
-      - sonst: letzter matchday im Turnier
-    Optional:
-      - ?md=3 erzwingt Spieltag 3 (wenn existiert)
-    """
+def _get_selected_matchday(request, tournament, now, *, prefer_live=False):
+    """Bevorzugt einen expliziten, laufenden oder bevorstehenden Spieltag."""
+    fixtures = Match.objects.filter(tournament=tournament, matchday__isnull=False)
+    selected_md = _parse_positive_database_id(request.GET.get("md"))
+    if (
+        selected_md is not None
+        and selected_md <= 32767
+        and fixtures.filter(matchday=selected_md).exists()
+    ):
+        return selected_md
 
-    # 1) Falls md explizit gesetzt ist: nutzen (wenn es diesen Spieltag gibt)
-    md_param = request.GET.get("md")
-    if md_param:
-        try:
-            selected_md = int(md_param.strip())
-        except ValueError:
-            selected_md = None
+    unfinished = fixtures.filter(home_score__isnull=True, away_score__isnull=True)
+    upcoming = Q(kickoff__gte=now) & ~Q(source_status__in=Match.BLOCKED_TIP_STATUSES)
+    if prefer_live:
+        live = Q(source_status=Match.SourceStatus.LIVE)
+        candidates = (
+            unfinished.filter(live | upcoming)
+            .order_by(Case(When(live, then=0), default=1), F("kickoff").asc(nulls_last=True), "id")
+        )
+    else:
+        candidates = unfinished.filter(upcoming).order_by("kickoff", "id")
 
-        if selected_md is not None:
-            exists = Match.objects.filter(tournament=tournament, matchday=selected_md).exists()
-            if exists:
-                return selected_md
-
-    # 2) Default: nächstes zukünftiges Spiel
-    next_match = (
-        Match.objects
-        .filter(tournament=tournament, kickoff__gte=now)
-        .exclude(matchday__isnull=True)
-        .order_by("kickoff")
-        .first()
-    )
-    if next_match:
-        return next_match.matchday
+    matchday = candidates.values_list("matchday", flat=True).first()
+    if matchday is not None:
+        return matchday
 
     pending_matchday = _next_unscheduled_matchday(tournament)
     if pending_matchday is not None:
         return pending_matchday
 
-    # 3) Fallback: letzter Spieltag im Turnier.
-    last_md = (
-        Match.objects
-        .filter(tournament=tournament)
-        .exclude(matchday__isnull=True)
-        .order_by("-matchday")
-        .values_list("matchday", flat=True)
-        .first()
-    )
-    return last_md  # kann None sein, wenn es gar keine Matches gibt
+    return fixtures.order_by("-matchday").values_list("matchday", flat=True).first()
 
 
 def _next_unscheduled_matchday(tournament):
@@ -656,7 +649,7 @@ def _next_unscheduled_matchday(tournament):
             home_score__isnull=True,
             matchday__isnull=False,
         )
-        .exclude(source_status__in=[Match.SourceStatus.CANCELLED, Match.SourceStatus.LIVE])
+        .exclude(source_status__in=Match.BLOCKED_TIP_STATUSES)
         .order_by("matchday")
         .values_list("matchday", flat=True)
         .first()
@@ -677,7 +670,6 @@ def _prev_next_md(tournament, matchday):
         .first()
     )
     return prev_md, next_md
-
 
 
 # ---------------------------------------------------------------------
@@ -733,9 +725,7 @@ def dashboard(request):
                 tournament=tournament,
                 matchday=current_matchday,
             )
-            .select_related(
-                "stage",
-            )
+            .select_related("stage")
             .order_by(
                 "stage__sort_order",
                 F("kickoff").asc(nulls_last=True),
@@ -1357,15 +1347,24 @@ def dashboard(request):
 
 @login_required
 @require_http_methods(["GET", "POST"])
-def tippen(request):
-    membership = _require_active_membership(
-        request
-    )
+def tippen(request, group_id=None):
+    if group_id is None and request.method == "POST":
+        messages.warning(request, "Vuelve a abrir la página para guardar tus pronósticos en el grupo correcto.")
+        return redirect("tippen")
+    membership = _require_group_membership(request, group_id)
 
     if not membership:
         return redirect("join_group")
 
     group = membership.group
+    if group.archived_at is not None:
+        if request.method == "POST":
+            raise Http404
+        return redirect("group_matchday", group_id=group.id)
+    tip_url = reverse("group_tip_redirect", args=[group.id])
+    if group_id is not None and "competition" in request.GET:
+        if not group.includes_tournament(_parse_positive_database_id(request.GET.get("competition"))):
+            raise Http404
     tournament, group_tournaments = (
         _selected_group_tournament(request, group)
     )
@@ -1373,10 +1372,7 @@ def tippen(request):
     bonus_lock_time = get_bonus_lock_time(
         group.tournament
     )
-    bonus_tips_open = bool(
-        bonus_lock_time is None
-        or now < bonus_lock_time
-    )
+    bonus_tips_open = bonus_lock_time is None or now < bonus_lock_time
 
     # --------------------------------------------------------------
     # Verfügbare Spieltage
@@ -1420,6 +1416,7 @@ def tippen(request):
             "tipping/tippen.html",
             {
                 "group": group,
+                "tip_url": tip_url,
                 "tournament": tournament,
                 "group_tournaments": group_tournaments,
                 "matchday": None,
@@ -1441,9 +1438,7 @@ def tippen(request):
                 tournament=tournament,
                 matchday=md,
             )
-            .select_related(
-                "stage",
-            )
+            .select_related("stage", "tournament")
             .order_by(
                 "stage__sort_order",
                 F("kickoff").asc(nulls_last=True),
@@ -1473,6 +1468,7 @@ def tippen(request):
                 "tipping/tippen.html",
                 {
                     "group": group,
+                    "tip_url": tip_url,
                     "tournament": tournament,
                     "group_tournaments": group_tournaments,
                     "matchday": None,
@@ -1536,6 +1532,10 @@ def tippen(request):
         skipped_unscheduled = 0
 
         with transaction.atomic():
+            locked_group = _lock_playing_group(group.id)
+            if locked_group is None or not locked_group.includes_tournament(tournament.id):
+                raise Http404
+
             # Mitgliedschaft unmittelbar vor dem Schreiben
             # erneut kontrollieren und während der Transaktion
             # gegen parallele Änderungen sperren.
@@ -1584,6 +1584,7 @@ def tippen(request):
                         tournament=tournament,
                         matchday=matchday,
                     )
+                    .order_by("id")
                 )
             }
 
@@ -1741,7 +1742,7 @@ def tippen(request):
             )
 
         return redirect(
-            f"{request.path}?competition={tournament.id}&md={matchday}"
+            f"{tip_url}?competition={tournament.id}&md={matchday}"
         )
 
     # --------------------------------------------------------------
@@ -1753,6 +1754,7 @@ def tippen(request):
         "tipping/tippen.html",
         {
             "group": group,
+            "tip_url": tip_url,
             "tournament": tournament,
             "group_tournaments": group_tournaments,
             "matchday": matchday,
@@ -1773,15 +1775,15 @@ def tippen(request):
 
 @login_required
 @require_safe
-def spieltag(request):
-    membership = _require_active_membership(request)
+def spieltag(request, group_id=None):
+    membership = _require_group_membership(request, group_id)
 
     if not membership:
         return redirect("join_group")
 
     group = membership.group
     tournament, group_tournaments = (
-        _selected_group_tournament(request, group)
+        _selected_group_tournament(request, group, prefer_live=True)
     )
     now = timezone.now()
 
@@ -1828,6 +1830,7 @@ def spieltag(request):
         request,
         tournament,
         now,
+        prefer_live=True,
     )
 
     matches = []
@@ -1845,9 +1848,7 @@ def spieltag(request):
                 tournament=tournament,
                 matchday=matchday,
             )
-            .select_related(
-                "stage",
-            )
+            .select_related("stage", "tournament")
             .order_by(
                 "stage__sort_order",
                 F("kickoff").asc(nulls_last=True),
@@ -1865,10 +1866,10 @@ def spieltag(request):
         for match in matches
     ]
 
-    locked_match_ids = {
+    revealed_match_ids = {
         match.id
         for match in matches
-        if match.is_locked_at(now)
+        if match.predictions_visible_at(now)
     }
 
     has_live_matches = any(
@@ -2262,7 +2263,7 @@ def spieltag(request):
             )
             .filter(
                 Q(
-                    match_id__in=locked_match_ids,
+                    match_id__in=revealed_match_ids,
                 )
                 | Q(
                     user=request.user,
@@ -2399,7 +2400,7 @@ def spieltag(request):
 
             for match in matches:
                 reveal = (
-                    match.id in locked_match_ids
+                    match.id in revealed_match_ids
                 )
 
                 can_view_prediction = (
@@ -2520,15 +2521,17 @@ def spieltag(request):
             "my_bonus": my_bonus,
             "page_obj": page_obj,
             "has_live_matches": has_live_matches,
+            "refresh_live_matchday": any(
+                match.source_status == Match.SourceStatus.LIVE and not match.has_result
+                for match in matches
+            ),
         },
     )
 
 @login_required
 @require_safe
-def tabelle(request):
-    membership = _require_active_membership(
-        request
-    )
+def tabelle(request, group_id=None):
+    membership = _require_group_membership(request, group_id)
 
     if not membership:
         return redirect("join_group")
@@ -2560,15 +2563,16 @@ def tabelle(request):
 
     view = request.GET.get(
         "view",
-        "mdpoints",
+        "resumen",
     )
 
     if view not in {
+        "resumen",
         "mdpoints",
         "ranks",
         "rankdiff",
     }:
-        view = "mdpoints"
+        view = "resumen"
 
     # --------------------------------------------------------------
     # Anzahl der sichtbaren Spieltagsspalten
@@ -2626,7 +2630,7 @@ def tabelle(request):
     # Leerer Zustand ohne Spieltage
     # --------------------------------------------------------------
 
-    if not matchdays:
+    if not matchdays and view != "resumen":
         return render(
             request,
             "tipping/tabelle.html",
@@ -2706,15 +2710,13 @@ def tabelle(request):
         )
 
     if current_matchday not in matchdays:
-        current_matchday = matchdays[-1]
+        current_matchday = matchdays[-1] if matchdays else None
 
     # --------------------------------------------------------------
     # Sichtbares Spieltagsfenster bestimmen
     # --------------------------------------------------------------
 
-    current_matchday_index = matchdays.index(
-        current_matchday
-    )
+    current_matchday_index = matchdays.index(current_matchday) if matchdays else 0
 
     default_from_idx = max(
         0,
@@ -2910,7 +2912,8 @@ def tabelle(request):
     )
 
     if (
-        page_user_ids
+        view != "resumen"
+        and page_user_ids
         and visible_result_matchdays
     ):
         stored_score_rows = (
@@ -2995,7 +2998,7 @@ def tabelle(request):
                 for matchday in shown_matchdays
             ]
 
-        else:
+        elif view == "rankdiff":
             cells = [
                 rankdiff_by_user_md[
                     user_id
@@ -3004,6 +3007,8 @@ def tabelle(request):
                 )
                 for matchday in shown_matchdays
             ]
+        else:
+            cells = []
 
         table_rows.append(
             {
@@ -3041,19 +3046,13 @@ def tabelle(request):
             "group_tournaments": group_tournaments,
             "view": view,
             "matchdays": matchdays,
-            "shown_matchdays": shown_matchdays,
-            "shown_matchday_options": (
-                shown_matchday_options
-            ),
-            "shown_first_label": (
-                shown_matchday_options[0].label
-            ),
-            "shown_last_label": (
-                shown_matchday_options[-1].label
-            ),
+            "shown_matchdays": shown_matchdays if view != "resumen" else [],
+            "shown_matchday_options": shown_matchday_options if view != "resumen" else [],
+            "shown_first_label": shown_matchday_options[0].label if shown_matchday_options else None,
+            "shown_last_label": shown_matchday_options[-1].label if shown_matchday_options else None,
             "table_rows": table_rows,
-            "prev_from": prev_from,
-            "next_from": next_from,
+            "prev_from": prev_from if view != "resumen" else None,
+            "next_from": next_from if view != "resumen" else None,
             "from_idx": from_idx,
             "count": count,
             "current_matchday": (
@@ -3070,13 +3069,45 @@ def tabelle(request):
         },
     )
     
-@login_required
+@require_safe
+@never_cache
+def group_invitation(request, code):
+    code = code.strip().upper()
+    group = get_object_or_404(
+        Group.objects.select_related("tournament").prefetch_related("tournament_selections__tournament"),
+        join_code=code,
+        archived_at__isnull=True,
+    )
+    is_member = request.user.is_authenticated and GroupMembership.objects.filter(
+        user=request.user,
+        group=group,
+    ).exists()
+    target = reverse("group_invitation", args=[code])
+    next_query = urlencode({"next": target})
+    response = render(request, "tipping/group_invitation.html", {
+        "invited_group": group,
+        "is_member": is_member,
+        "signup_url": f"{reverse('account_signup')}?{next_query}",
+        "login_url": f"{reverse('account_login')}?{next_query}",
+    })
+    response["Referrer-Policy"] = "no-referrer"
+    response["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
 @require_http_methods(["GET", "POST"])
 def join_group(request):
+    if not request.user.is_authenticated:
+        code = request.GET.get("code", "").strip().upper()
+        if request.method in {"GET", "HEAD"} and code and code.isascii() and code.isalnum() and len(code) <= 24:
+            return redirect("group_invitation", code=code)
+        next_query = urlencode({"next": request.get_full_path()})
+        return redirect(f"{reverse('account_login')}?{next_query}")
+
     if request.method == "POST":
         code = request.POST.get("code", "").strip().upper()
 
-        group = Group.objects.filter(join_code=code).select_related("tournament").first()
+        group = Group.objects.filter(join_code=code, archived_at__isnull=True).first()
         if not group:
             messages.error(request, "No se encontró el código de acceso.")
             return render(request, "tipping/join.html", {"code": code})
@@ -3117,12 +3148,15 @@ def join_group(request):
             # PostgreSQL, damit ein aktives Plan-Limit nicht durch zwei
             # gleichzeitige Anfragen überschritten werden kann.
             with transaction.atomic():
-                group = (
-                    Group.objects
-                    .select_for_update()
-                    .select_related("tournament")
-                    .get(pk=group.pk)
-                )
+                group = Group.objects.select_for_update().filter(
+                    pk=group.pk,
+                    join_code=code,
+                    archived_at__isnull=True,
+                    join_enabled=True,
+                ).first()
+                if group is None:
+                    messages.error(request, "Esta invitación ya no está disponible.")
+                    return redirect("join_group")
 
                 # Ein paralleler Request desselben Nutzers könnte die
                 # Mitgliedschaft inzwischen bereits angelegt haben.
@@ -3210,11 +3244,13 @@ def join_group(request):
                 f"El grupo activo ahora es «{group.name}».",
             )
 
+        if request.POST.get("from_invitation"):
+            return redirect("group_tip_redirect", group_id=group.id)
         return redirect("tippen")
 
     user_groups = (
         GroupMembership.objects
-        .filter(user=request.user)
+        .filter(user=request.user, group__archived_at__isnull=True)
         .select_related("group__tournament")
         .prefetch_related(
             "group__tournament_selections__tournament",
@@ -3231,7 +3267,7 @@ def join_group(request):
 
 @login_required
 @require_safe
-def user_stats(request, user_id: int):
+def user_stats(request, user_id: int, group_id=None):
     """
     Statistik pro User (sichtbar für alle User derselben aktiven Gruppe):
     - Pie: Tipps (Heim/Remis/Gast)
@@ -3240,12 +3276,16 @@ def user_stats(request, user_id: int):
     - Bar: Top 10 Teams (meiste Punkte) & Flop 10 Teams (wenigste Punkte)
     - Getippte Ligatabelle aus seinen Tipps (Vergleich zur echten Tabelle)
     """
-    membership = _require_active_membership(request)
+    membership = _require_group_membership(request, group_id)
     if not membership:
         return redirect("join_group")
 
     group = membership.group
-    tournament_ids = group.selected_tournament_ids()
+    tournaments = _group_tournament_choices(group)
+    league = next((tournament for tournament in tournaments if tournament.code == "ligapro"), None)
+    if league is None:
+        # Vor den Turniercodes gab es nur den Hauptwettbewerb der Gruppe.
+        league = next((tournament for tournament in tournaments if not tournament.code), None)
 
     # Ziel-User muss Mitglied der aktiven Gruppe sein
     target_membership = get_object_or_404(
@@ -3259,7 +3299,7 @@ def user_stats(request, user_id: int):
 
     # Nur Spiele mit Ergebnis (sonst kann man keine Punkte/Tabellen berechnen)
     matches_with_result = Match.objects.filter(
-        tournament_id__in=tournament_ids,
+        tournament_id__in=[tournament.id for tournament in tournaments],
         home_score__isnull=False,
         away_score__isnull=False,
     )
@@ -3339,6 +3379,9 @@ def user_stats(request, user_id: int):
         team_points[m.away_team] += pts
 
         # E) Predicted League Table
+        if league is None or m.tournament_id != league.id:
+            continue
+
         home = m.home_team
         away = m.away_team
         ph = int(p.pred_home)
@@ -3402,6 +3445,7 @@ def user_stats(request, user_id: int):
         "top_teams": top_teams,
         "bottom_teams": bottom_teams,
 
+        "predicted_league": league,
         "predicted_table_rows": predicted_table_rows,
         "total_predictions": sum(tip_counts.values()),
     })
@@ -3429,15 +3473,7 @@ def create_group(request: HttpRequest):
 
                 request.session["active_group_id"] = group.id
 
-                # Pro: Code sofort, aber nicht nur "einmalig"
-                messages.success(
-                    request,
-                    (
-                        "Grupo creado. Código de acceso: "
-                        f"{group.join_code}"
-                    ),
-                )
-                return redirect("tippen")
+                return redirect(f"{reverse('group_detail', args=[group.id])}#invitacion")
 
             except IntegrityError:
                 messages.error(
@@ -3484,7 +3520,7 @@ def my_groups(request):
                 distinct=True,
             )
         )
-        .order_by("group__name")
+        .order_by(F("group__archived_at").asc(nulls_first=True), "group__name")
     )
 
     group_rows = []
@@ -3533,6 +3569,52 @@ def my_groups(request):
 
 @login_required
 @require_http_methods(["GET", "POST"])
+def start_group_season(request, group_id):
+    membership = _require_group_membership(request, group_id)
+    if not _is_group_owner(group=membership.group, membership=membership):
+        raise Http404
+
+    previous = membership.group
+    form = NextSeasonForm(
+        request.POST if request.method == "POST" else None,
+        previous_group=previous,
+        initial={"name": previous.name},
+    )
+    if request.method == "POST" and form.is_valid():
+        try:
+            with transaction.atomic():
+                previous = Group.objects.select_for_update().get(pk=group_id)
+                membership = GroupMembership.objects.filter(group=previous, user=request.user).first()
+                if not _is_group_owner(group=previous, membership=membership):
+                    raise Http404
+                if previous.archived_at is not None:
+                    successor = Group.objects.filter(previous_season_group=previous).first()
+                    if successor is None:
+                        raise Http404
+                    return redirect("group_detail", group_id=successor.id)
+
+                draft = form.save(commit=False)
+                next_group = start_next_season(
+                    previous, draft, list(form.cleaned_data["tournaments"]), owner=request.user,
+                )
+        except ValidationError as error:
+            form.add_error(None, error)
+        else:
+            request.session["active_group_id"] = next_group.id
+            messages.success(request, "La nueva temporada está lista. Los resultados anteriores siguen en el historial.")
+            return redirect("group_detail", group_id=next_group.id)
+
+    if previous.archived_at is not None:
+        raise Http404
+    return render(request, "tipping/start_group_season.html", {
+        "group": previous,
+        "form": form,
+        "has_unfinished_fixtures": has_unfinished_fixtures(previous),
+    })
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
 def group_detail(
     request: HttpRequest,
     group_id: int,
@@ -3553,6 +3635,10 @@ def group_detail(
     )
 
     group = membership.group
+    if group.archived_at is not None:
+        if request.method == "POST":
+            raise Http404
+        return redirect("group_standings", group_id=group.id)
     is_owner = _is_group_owner(
         group=group,
         membership=membership,
@@ -3911,9 +3997,7 @@ def group_detail(
 
         row["rank"] = current_rank
 
-    invite_url = request.build_absolute_uri(
-        f'{reverse("join_group")}?code={group.join_code}'
-    )
+    invite_url = request.build_absolute_uri(reverse("group_invitation", args=[group.join_code]))
 
     return render(
         request,
@@ -3936,6 +4020,12 @@ def group_detail(
             ),
             "scoring_feature_available": (
                 scoring_feature_available
+            ),
+            "previous_season_visible": bool(
+                group.previous_season_group_id
+                and GroupMembership.objects.filter(
+                    user=request.user, group_id=group.previous_season_group_id,
+                ).exists()
             ),
             "is_active": (
                 request.session.get("active_group_id")
@@ -4024,6 +4114,7 @@ def rotate_group_join_code(
         group = get_object_or_404(
             Group.objects.select_for_update(),
             pk=group_id,
+            archived_at__isnull=True,
         )
         membership = (
             GroupMembership.objects
@@ -4073,6 +4164,7 @@ def remove_group_member(
         group = get_object_or_404(
             Group.objects.select_for_update(),
             pk=group_id,
+            archived_at__isnull=True,
         )
         current_membership = (
             GroupMembership.objects
@@ -4214,6 +4306,7 @@ def set_group_co_admin(
         group = get_object_or_404(
             Group.objects.select_for_update(),
             pk=group_id,
+            archived_at__isnull=True,
         )
         current_membership = (
             GroupMembership.objects
@@ -4569,6 +4662,7 @@ def set_active_group(request: HttpRequest):
         .filter(
             user=request.user,
             group_id=group_id,
+            group__archived_at__isnull=True,
         )
         .select_related("group")
         .first()
@@ -4603,6 +4697,14 @@ def set_active_group(request: HttpRequest):
             require_https=request.is_secure(),
         )
     ):
+        try:
+            route = resolve(urlsplit(next_url).path)
+        except Resolver404:
+            route = None
+        if route and route.kwargs.get("group_id"):
+            if route.url_name in {"group_tip_redirect", "group_matchday", "group_standings"}:
+                return redirect(route.url_name, group_id=group_id)
+            return redirect("dashboard")
         return redirect(next_url)
 
     return redirect("dashboard")
@@ -4617,6 +4719,7 @@ def leave_group(request, group_id):
         group = get_object_or_404(
             Group.objects.select_for_update(),
             pk=group_id,
+            archived_at__isnull=True,
         )
 
         membership = get_object_or_404(
@@ -4715,6 +4818,7 @@ def delete_account(request):
     # bei denen owner noch leer ist, der Nutzer aber is_creator ist.
     owned_groups = (
         Group.objects
+        .filter(archived_at__isnull=True)
         .filter(
             Q(owner=request.user)
             | Q(
@@ -4826,14 +4930,20 @@ def delete_account(request):
 
 @login_required
 @require_http_methods(["GET", "POST"])
-def bonus_tips(request):
-    membership = _require_active_membership(request)
+def bonus_tips(request, group_id=None):
+    if group_id is None and request.method == "POST":
+        messages.warning(request, "Vuelve a abrir la página para guardar tus pronósticos en el grupo correcto.")
+        return redirect("bonus_tips")
+    membership = _require_group_membership(request, group_id)
 
     if not membership:
         return redirect("join_group")
 
     group = membership.group
     tournament = group.tournament
+
+    if group.archived_at is not None:
+        return redirect(f"{reverse('group_matchday', args=[group.id])}?tab=bonus")
 
     bonus_lock_time = get_bonus_lock_time(
         tournament
@@ -4852,9 +4962,7 @@ def bonus_tips(request):
             ),
         )
 
-        return redirect(
-            f"{reverse('spieltag')}?tab=bonus"
-        )
+        return redirect(f"{reverse('group_matchday', args=[group.id])}?tab=bonus")
 
     existing_predictions = (
         BonusPrediction.objects
@@ -4878,6 +4986,12 @@ def bonus_tips(request):
 
         if form.is_valid():
             with transaction.atomic():
+                locked_group = _lock_playing_group(group.id)
+                if locked_group is None or locked_group.tournament_id != tournament.id:
+                    raise Http404
+                if not GroupMembership.objects.select_for_update().filter(pk=membership.pk).exists():
+                    raise Http404
+
                 # Turnier und erstes Spiel während der
                 # abschließenden Fristprüfung sperren.
                 locked_tournament = (
@@ -4920,7 +5034,7 @@ def bonus_tips(request):
 
                     return redirect(
                         (
-                            f"{reverse('spieltag')}"
+                            f"{reverse('group_matchday', args=[group.id])}"
                             "?tab=bonus"
                         )
                     )
@@ -4957,7 +5071,7 @@ def bonus_tips(request):
                 ),
             )
 
-            return redirect("bonus_tips")
+            return redirect("group_bonus_tips", group_id=group.id)
 
     else:
         form = BonusPredictionForm(
