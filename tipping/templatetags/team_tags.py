@@ -1,5 +1,7 @@
 from django import template
 
+from tipping.team_names import UNIVERSIDAD_CATOLICA, canonical_team_name
+
 register = template.Library()
 
 
@@ -17,8 +19,7 @@ TEAM_ABBREVIATIONS = {
 
     "Independiente del Valle": "IDV",
 
-    "Universidad Católica": "CATO",
-    "Universidad Católica del Ecuador": "CATO",
+    UNIVERSIDAD_CATOLICA: UNIVERSIDAD_CATOLICA,
 
     "El Nacional": "NAC",
     "CD El Nacional": "NAC",
@@ -70,7 +71,7 @@ def team_abbr(team_name):
     if not team_name:
         return "—"
 
-    normalized_name = str(team_name).strip()
+    normalized_name = canonical_team_name(str(team_name).strip())
     lookup_key = normalized_name.casefold()
 
     abbreviation = TEAM_ABBREVIATIONS_NORMALIZED.get(

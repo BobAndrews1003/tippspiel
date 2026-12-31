@@ -27,6 +27,8 @@
               Pronósticos especiales
             </h1>
 
+            {% include "tipping/_bonus_scoring_note.html" %}
+
             {% if bonus_reveal %}
               <div class="muted small">
                 Todos los pronósticos especiales ya son visibles.
@@ -46,29 +48,27 @@
               </div>
             {% endif %}
 
-          {% elif matchday %}
+          {% else %}
             <h1 style="margin:0 0 6px;">
-              En vivo – {{ matchday_label }}
+              En vivo{% if matchday %} – {{ matchday_label }}{% endif %}
             </h1>
 
             <div class="muted small">
-              {% if has_live_matches %}
-                Puntuación provisional en vivo. Se actualiza
-                automáticamente y pasa a la clasificación general
-                cuando termina el partido.
+              Aquí puedes ver la tabla en vivo de la fecha. Los puntos
+              y las posiciones se actualizan automáticamente durante
+              los partidos a medida que llegan los marcadores.
+            </div>
+
+            <div class="muted small">
+              {% if not matchday %}
+                No se ha encontrado una fecha disponible.
+              {% elif has_live_matches %}
+                Los puntos en vivo son provisionales. La clasificación
+                general se actualiza con los resultados finales.
               {% else %}
                 Los pronósticos se revelan después del inicio de cada
                 partido.
               {% endif %}
-            </div>
-
-          {% else %}
-            <h1 style="margin:0 0 6px;">
-              En vivo
-            </h1>
-
-            <div class="muted small">
-              No se ha encontrado una fecha disponible.
             </div>
           {% endif %}
         </div>
@@ -183,10 +183,14 @@
 
                 <th>
                   Campeón de mitad de temporada
+                  <br>
+                  <span class="muted small">{{ group.tournament.name }}</span>
                 </th>
 
                 <th>
                   Campeón
+                  <br>
+                  <span class="muted small">{{ group.tournament.name }}</span>
                 </th>
 
                 <th>
@@ -385,39 +389,29 @@
           </div>
         {% endif %}
 
-        <div class="bonus-table-footer">
-          <div>
-            {% if bonus_reveal %}
-              <p class="note">
-                Los pronósticos especiales son visibles desde el inicio
-                del primer partido de la temporada. Cada acierto otorga
-                5 puntos.
-              </p>
-            {% else %}
-              <p class="note">
-                Tus propios pronósticos son visibles. Los pronósticos
-                de los demás participantes se mostrarán cuando comience
-                el primer partido de la temporada.
+        {% if not bonus_reveal %}
+          <div class="bonus-table-footer">
+            <p class="note">
+              Tus propios pronósticos son visibles. Los pronósticos
+              de los demás participantes se mostrarán cuando comience
+              el primer partido de la temporada.
 
-                {% if bonus_lock_time %}
-                  Cierre:
-                  <strong>
-                    {{ bonus_lock_time|date:"d.m.Y H:i" }}
-                  </strong>.
-                {% endif %}
-              </p>
-            {% endif %}
-          </div>
+              {% if bonus_lock_time %}
+                Puedes editarlos hasta el
+                <strong>
+                  {{ bonus_lock_time|date:"d.m.Y H:i" }}
+                </strong>.
+              {% endif %}
+            </p>
 
-          {% if not bonus_reveal %}
             <a
               href="{% url 'group_bonus_tips' group.id %}"
               class="btn primary"
             >
               Editar mis pronósticos especiales
             </a>
-          {% endif %}
-        </div>
+          </div>
+        {% endif %}
       </section>
 
     <!-- =====================================================
@@ -453,9 +447,9 @@
                       {% endif %}
 
                       <div class="match-head">
-                        {{ header.match.home_team|team_abbr }}
+                        <span class="match-head-team">{{ header.match.home_team|team_abbr }}</span>
                         &nbsp;&nbsp;
-                        {{ header.match.away_team|team_abbr }}
+                        <span class="match-head-team">{{ header.match.away_team|team_abbr }}</span>
                       </div>
 
                       <div class="match-sub">
@@ -472,6 +466,9 @@
                           Cancelado
                         {% elif header.match.source_status == "postponed" %}
                           Aplazado
+                        {% elif header.match.kickoff_is_provisional %}
+                          Horario por confirmar
+                          <br>Cierre provisional · {{ header.match.kickoff|date:"d.m H:i" }}
                         {% elif header.match.kickoff %}
                           {{ header.match.kickoff|date:"d.m H:i" }}
                         {% else %}

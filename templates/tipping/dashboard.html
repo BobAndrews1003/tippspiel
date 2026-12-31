@@ -69,44 +69,56 @@
 
       <section class="card dashboard-action-card">
 
-        {% if next_match %}
+        {% if featured_match %}
 
           <div class="dashboard-card-heading">
             <div>
-              <div class="dashboard-eyebrow">Próximo partido</div>
-              <h2>{{ next_match.home_team }} – {{ next_match.away_team }}</h2>
+              <div class="dashboard-eyebrow">
+                {% if next_pending_tip_url %}Próximo pronóstico pendiente{% else %}Próximo partido{% endif %}
+              </div>
+              <h2>{{ featured_match.home_team }} – {{ featured_match.away_team }}</h2>
               <div class="muted small">
-                {{ next_match.tournament.name }} · {{ next_matchday_label }}
+                {{ featured_match.tournament.name }} · {{ featured_matchday_label }}
               </div>
             </div>
 
-            {% if missing_predictions %}
-              <span class="dashboard-status dashboard-status--warning">
-                {{ missing_predictions }} pendientes
-              </span>
-            {% else %}
-              <span class="dashboard-status dashboard-status--success">Completo</span>
+            {% if not next_pending_tip_url %}
+              <span class="dashboard-status dashboard-status--success">Al día</span>
             {% endif %}
           </div>
 
           <div class="dashboard-deadline">
-            <span class="dashboard-deadline-label">Hora de inicio</span>
-            <strong>{{ next_match.kickoff|date:"d/m/Y · H:i" }}</strong>
+            <span class="dashboard-deadline-label">
+              {% if featured_match.kickoff_is_provisional %}Cierre provisional{% else %}Hora de inicio{% endif %}
+            </span>
+            <strong>{{ featured_match.kickoff|date:"d/m/Y · H:i" }}</strong>
           </div>
 
           <div class="dashboard-progress">
+            {% if pending_predictions_within_24h %}
+              <strong class="dashboard-tip-deadline small">
+                {% if pending_predictions_within_24h == 1 %}
+                  Te falta 1 pronóstico en las próximas 24 h.
+                {% else %}
+                  Te faltan {{ pending_predictions_within_24h }} pronósticos en las próximas 24 h.
+                {% endif %}
+              </strong>
+            {% endif %}
             <div class="dashboard-progress-row">
               <span>Pronósticos completados · todos los torneos</span>
               <strong>{{ completed_open_predictions }} de {{ open_matches_count }}</strong>
             </div>
           </div>
 
-          <a
-            href="{% url 'group_tip_redirect' group.id %}"
-            class="btn primary dashboard-primary-button"
-          >
-            Pronosticar
-          </a>
+          {% if next_pending_tip_url %}
+            <a href="{{ next_pending_tip_url }}" class="btn primary dashboard-primary-button">
+              Completar pronósticos
+            </a>
+          {% else %}
+            <a href="{% url 'group_tip_redirect' group.id %}" class="btn primary dashboard-primary-button">
+              Pronosticar
+            </a>
+          {% endif %}
 
         {% elif awaiting_kickoff %}
 
@@ -134,6 +146,26 @@
             <p>Los partidos aparecerán cuando se publiquen en las competiciones del grupo.</p>
           </div>
 
+        {% endif %}
+
+        {% if not bonus_reveal %}
+          <aside class="dashboard-progress" aria-label="Pronósticos especiales">
+            <div class="dashboard-progress-row">
+              <div>
+                <strong>Pronósticos especiales abiertos</strong>
+                <div>
+                  {% if bonus_lock_time %}
+                    Hasta el {{ bonus_lock_time|date:"d/m/Y · H:i" }}
+                  {% else %}
+                    Hasta el inicio del primer partido de {{ group.tournament.name }}
+                  {% endif %}
+                </div>
+              </div>
+              <a href="{% url 'group_bonus_tips' group.id %}" class="btn small">
+                Hacer o editar pronósticos
+              </a>
+            </div>
+          </aside>
         {% endif %}
 
       </section>

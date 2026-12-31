@@ -9,6 +9,7 @@ from django.test import TransactionTestCase
 from django.test import override_settings
 from django.utils import timezone
 
+from tipping.ligapro_sync import LigaProSyncResult
 from tipping.models import (
     StandingRebuildJob,
     Tournament,
@@ -138,6 +139,21 @@ class StandingWorkerResilienceTests(
             "Standing-Worker beendet",
             output.getvalue(),
         )
+
+    @override_settings(LIGAPRO_SCHEDULE_SYNC_ENABLED=True, LIGAPRO_SYNC_ENABLED=False)
+    def test_worker_checks_confirmed_kickoffs_with_live_sync_disabled(self):
+        worker = "tipping.management.commands.process_standing_jobs"
+        with (
+            patch(f"{worker}.sync_ligapro_matches", return_value=LigaProSyncResult()) as sync,
+            patch(f"{worker}.next_ligapro_sync_delay") as live_delay,
+            patch(f"{worker}.sleep", side_effect=KeyboardInterrupt),
+        ):
+            call_command(
+                "process_standing_jobs", watch=True, limit=1, poll_seconds=0.1,
+                stdout=StringIO(), stderr=StringIO(),
+            )
+        sync.assert_called_once_with(apply=True, kickoff_only=True)
+        live_delay.assert_not_called()
 
     @override_settings(
         TIP_REMINDERS_ENABLED=True,

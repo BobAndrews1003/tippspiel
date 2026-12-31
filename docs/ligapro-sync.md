@@ -88,23 +88,30 @@ manuell korrigiert werden.
 
 ## Automatischer Betrieb
 
-Der vorhandene `standing-worker` übernimmt den Abgleich. Auf Railway ist
-`LigaPro 2027` als Ziel konfiguriert und der Abgleich zunächst deaktiviert.
-Vor der Aktivierung muss der Prüfmodus bestätigen, dass die Quelle die
-Partien der Saison 2027 liefert und sie dem lokalen Spielplan zuordnet.
-Danach wird im Worker gesetzt:
+Auf Railway startet der `standing-worker` standardmäßig mit Terminabgleich
+für `LigaPro 2027`. Explizit gesetzte Umgebungsvariablen haben Vorrang. Er prüft standardmäßig alle
+sechs Stunden. Sobald der LigaPro-Feed 2027 liefert, übernimmt der Worker
+eindeutig zugeordnete bestätigte Uhrzeiten geplanter Partien und ersetzt
+die vorläufige Tippfrist. Meldet die Quelle noch keine Uhrzeit, bleibt
+die vorläufige Frist in Kraft. Eine abweichende Saison oder eine
+uneindeutige Zuordnung verhindert die Übernahme.
 
 ```text
-LIGAPRO_SYNC_ENABLED=1
+LIGAPRO_SYNC_TOURNAMENT=LigaPro 2027
+LIGAPRO_SCHEDULE_SYNC_ENABLED=1
+LIGAPRO_SYNC_ENABLED=0
 ```
 
-Standardmäßig prüft der Worker in einem Zeitfenster rund um offene
-Spiele alle 120 Sekunden und außerhalb dieses Fensters spätestens alle
-sechs Stunden. Diese Werte können angepasst werden:
+Mit `LIGAPRO_SYNC_ENABLED=1` übernimmt derselbe Worker zusätzlich
+Spielstatus, Zwischenstände und Endergebnisse. Vor dem Einschalten
+den Feed im Prüfmodus kontrollieren. Rund um Spiele läuft der vollständige
+Abgleich standardmäßig alle 120 Sekunden, sonst spätestens alle sechs
+Stunden.
 
 | Variable | Standard | Bedeutung |
 | --- | ---: | --- |
-| `LIGAPRO_SYNC_ENABLED` | `0` | Automatischen Abgleich aktivieren |
+| `LIGAPRO_SCHEDULE_SYNC_ENABLED` | `0` lokal, `1` im Railway-Worker | Bestätigte Anstoßzeiten regelmäßig übernehmen |
+| `LIGAPRO_SYNC_ENABLED` | `0` | Termin-, Status- und Ergebnisabgleich aktivieren |
 | `LIGAPRO_SYNC_URL` | offizielle Quelle | Datenquelle |
 | `LIGAPRO_SYNC_TOURNAMENT` | `LigaPro Ecuador` | lokaler Turniername |
 | `LIGAPRO_SYNC_TIMEOUT_SECONDS` | `15` | HTTP-Zeitlimit |
@@ -120,6 +127,39 @@ Minute neu geladen. Der Worker ist weiterhin nur einmal zu starten,
 damit Abgleich, Tipperinnerungen und Standing-Jobs nicht mehrfach
 parallel ausgeführt werden.
 
+## Saisonstart 2027 und Pokalquellen
+
+Der [LigaPro-Datenfeed](https://ligapro.ec/informacion/fixtures/dataPartidos.php)
+lieferte beim Prüfabruf am 30. Dezember 2026 ausschließlich Partien der
+Saison 2026. Vor dem ersten Anstoß am 29. Januar 2027 die Saison und
+die Partien der ersten Runde im Prüfmodus kontrollieren. Der Lauf
+speichert keine Änderungen. [Anstoßzeiten der ersten Runde](https://www.teleamazonas.com/deportes/futbol/ligapro/fechas-horario-fecha-1-ligapro-2027-136604/)
+
+```sh
+LIGAPRO_SYNC_TOURNAMENT="LigaPro 2027" python manage.py sync_ligapro --kickoffs-only
+```
+
+Beim Eröffnungsspiel Deportivo Cuenca gegen Barcelona SC erst den
+Zwischenstand und nach Abpfiff das Endergebnis abgleichen. Danach
+in einer Testumgebung die Live-Punkte und die Gesamtwertung prüfen.
+
+- **Copa Ecuador.** Die FEF ist die Referenz für Termine und offizielle
+  Ergebnisse. API-Football listet den Wettbewerb. Vor einer Anbindung
+  die Saisonabdeckung, insbesondere Spiele der Vorrunde, prüfen.
+  Sofascore eignet sich zum manuellen Vergleich.
+  [FEF-Terminierung](https://www.fef.ec/copa-ecuador-banco-pichincha-la-fiesta-del-futbol-ecuatoriano-llega-a-los-octavos-de-final/),
+  [API-Football-Abdeckung](https://www.api-football.com/coverage/),
+  [Sofascore](https://www.sofascore.com/football/tournament/ecuador/copa-ecuador/13684)
+- **Copa de la Liga.** Der Wettbewerb ist nach dem 15. LigaPro-Spieltag
+  geplant. Spielplan und Resultate zuerst bei LigaPro prüfen. Ein eigener
+  Feed ist bisher unbestätigt. Bei Veröffentlichung auf eindeutige
+  Spiel- und Wettbewerbskennungen achten.
+  [LigaPro-App](https://apps.apple.com/ec/app/ligapro-liga-pro-ecuador/id6838389197),
+  [Ankündigung des Formats](https://www.primicias.ec/deportes/ligapro/copa-liga-torneo-cuatro-titulos-ecuador-136776/)
+
+Bei beiden Pokalen hängt die automatische Auswertung davon ab, dass die
+Quelle die für Puntero hinterlegte Ergebnisbasis korrekt liefert.
+
 ## Betriebskontrolle und Rückfallweg
 
 Nach Aktivierung werden mindestens folgende Punkte beobachtet:
@@ -131,8 +171,8 @@ Nach Aktivierung werden mindestens folgende Punkte beobachtet:
 - der Live-Zwischenstand verändert nicht die Gesamtwertung;
 - nach `Played` werden Endpunkte und Tabellen automatisch aktualisiert.
 
-Bei Problemen wird `LIGAPRO_SYNC_ENABLED=0` gesetzt und der Worker neu
-gestartet. Die Tippabgabe und die manuelle Ergebniseingabe funktionieren
+Zum Pausieren des gesamten Abgleichs im Worker `LIGAPRO_SYNC_ENABLED=0`
+und `LIGAPRO_SCHEDULE_SYNC_ENABLED=0` setzen. Die Tippabgabe und die manuelle Ergebniseingabe funktionieren
 weiter. Vor einem größeren Datenimport wird ein Datenbank-Backup
 erstellt; falsche Endergebnisse werden erst nach Ursachenprüfung im
 Adminbereich korrigiert.

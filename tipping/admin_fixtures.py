@@ -10,7 +10,9 @@ from django.utils.dateparse import parse_datetime
 from .models import MAX_GOALS, MAX_MATCHDAY, Match, Tournament
 
 
-FIXTURE_VERSION_FIELDS = ("kickoff", "source_status", "result_basis", "home_score", "away_score")
+FIXTURE_VERSION_FIELDS = (
+    "kickoff", "kickoff_is_provisional", "source_status", "result_basis", "home_score", "away_score",
+)
 
 
 class FixtureRoundForm(forms.Form):
@@ -42,6 +44,7 @@ class FixtureUpdateForm(forms.ModelForm):
         self.snapshot = {
             "id": match.pk,
             "kickoff": match.kickoff.astimezone(datetime_timezone.utc).isoformat() if match.kickoff else None,
+            "kickoff_is_provisional": match.kickoff_is_provisional,
             "source_status": match.source_status,
             "result_basis": match.result_basis,
             "home_score": match.home_score,
@@ -115,6 +118,8 @@ def fixture_changes(before, after):
         old = f"{old_score[0]}:{old_score[1]}" if old_score[0] is not None else "–"
         new = f"{new_score[0]}:{new_score[1]}" if new_score[0] is not None else "–"
         changes.append(f"Ergebnis: {old} → {new}")
+    if before["kickoff_is_provisional"] != after.kickoff_is_provisional:
+        changes.append("Tippfrist vorläufig" if after.kickoff_is_provisional else "Anstoß bestätigt")
     if before["source_status"] != after.source_status:
         changes.append(f"Status: {Match.SourceStatus(before['source_status']).label} → {after.get_source_status_display()}")
     if before["result_basis"] != after.result_basis:

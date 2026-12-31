@@ -10,9 +10,10 @@
     <div class="header-flex">
       <div>
         <h2>Pronósticos especiales</h2>
-        {% if season_start %}
+        {% include "tipping/_bonus_scoring_note.html" %}
+        {% if bonus_lock_time %}
           <div class="muted small">
-            Se bloquean a partir de: {{ season_start|date:"d.m.Y H:i" }}
+            Puedes editar tus pronósticos hasta el {{ bonus_lock_time|date:"d.m.Y H:i" }}.
           </div>
         {% endif %}
       </div>

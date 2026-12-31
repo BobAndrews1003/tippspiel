@@ -117,6 +117,21 @@ class LigaProSyncTests(TestCase):
                 home_team="Equipo desconocido",
             )
 
+    def test_club_alias_matches_both_unlinked_and_linked_fixtures(self):
+        Match.objects.filter(pk=self.match.pk).update(
+            home_team="Universidad Católica del Ecuador",
+        )
+        fixture = self.parsed_fixture(home_team="CD Universidad Católica del Ecuador")
+        self.assertEqual(fixture.home_team, "Universidad Catolica")
+
+        first = sync_ligapro_matches(apply=True, fixtures=[fixture])
+        self.assertEqual(first.linked, 1)
+        self.assertEqual(first.skipped, 0)
+
+        second = sync_ligapro_matches(apply=True, fixtures=[fixture])
+        self.assertEqual(second.matched, 1)
+        self.assertEqual(second.skipped, 0)
+
     def test_dry_run_changes_nothing(self):
         result = sync_ligapro_matches(
             apply=False,
@@ -207,6 +222,30 @@ class LigaProSyncTests(TestCase):
             self.match.source_status,
             Match.SourceStatus.SCHEDULED,
         )
+
+    def test_schedule_sync_confirms_kickoff_and_leaves_the_result_for_live_sync(self):
+        provisional = self.kickoff.replace(hour=0, minute=0)
+        Match.objects.filter(pk=self.match.pk).update(kickoff=provisional, kickoff_is_provisional=True)
+        placeholder = self.parsed_fixture(status="Fixture", time="00:00:00", home_score="-", away_score="-")
+        self.assertIsNone(placeholder.kickoff)
+        result = sync_ligapro_matches(apply=True, kickoff_only=True, fixtures=[placeholder])
+        self.assertEqual(result.kickoff_updates, 0)
+        self.match.refresh_from_db()
+        self.assertEqual(self.match.kickoff, provisional)
+        self.assertTrue(self.match.kickoff_is_provisional)
+
+        confirmed = self.parsed_fixture(status="Fixture", time="19:30:00", home_score="-", away_score="-")
+        result = sync_ligapro_matches(apply=True, kickoff_only=True, fixtures=[confirmed])
+        self.assertEqual(result.kickoff_updates, 1)
+        self.match.refresh_from_db()
+        self.assertEqual(self.match.kickoff, confirmed.kickoff)
+        self.assertFalse(self.match.kickoff_is_provisional)
+
+        finished = self.parsed_fixture(status="Played", time="19:30:00")
+        result = sync_ligapro_matches(apply=True, kickoff_only=True, fixtures=[finished])
+        self.assertEqual(result.final_updates, 0)
+        self.match.refresh_from_db()
+        self.assertIsNone(self.match.home_score)
 
     def test_rescheduled_match_requires_a_confirmed_kickoff(self):
         postponed = self.parsed_fixture(status="Postponed", home_score="-", away_score="-")

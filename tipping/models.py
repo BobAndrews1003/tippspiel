@@ -24,6 +24,7 @@ from .scoring_config import (
     MAX_SCORING_POINTS,
     STANDARD_SCORING_VALUES,
 )
+from .team_names import canonical_team_list, canonical_team_name
 
 
 # ============================================================
@@ -440,6 +441,11 @@ class Tournament(models.Model):
         **kwargs,
     ):
         self.name = self.name.strip()
+        self.autumn_champion = canonical_team_name(self.autumn_champion)
+        self.champion = canonical_team_name(self.champion)
+        self.first_coach_sacked = canonical_team_name(self.first_coach_sacked)
+        self.top_scorer = canonical_team_name(self.top_scorer)
+        self.relegated_teams = canonical_team_list(self.relegated_teams)
         return super().save(*args, **kwargs)
 
     def __str__(self) -> str:
@@ -1190,6 +1196,11 @@ class Match(models.Model):
         blank=True,
     )
 
+    kickoff_is_provisional = models.BooleanField(
+        default=False,
+        help_text="Vorläufige Tippfrist. Markierung entfernen, sobald der Anstoß feststeht.",
+    )
+
     # Spieltag beziehungsweise "Fecha" aus der CSV.
     matchday = models.PositiveSmallIntegerField(
         null=True,
@@ -1278,6 +1289,10 @@ class Match(models.Model):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=models.Q(kickoff_is_provisional=False) | models.Q(kickoff__isnull=False),
+                name="match_provisional_has_kickoff",
+            ),
             # Spieltag muss entweder leer oder positiv sein.
             models.CheckConstraint(
                 condition=(
@@ -1463,6 +1478,11 @@ class Match(models.Model):
     def clean(self) -> None:
         super().clean()
 
+        if self.kickoff_is_provisional and self.kickoff is None:
+            raise ValidationError({
+                "kickoff": "Für eine vorläufige Tippfrist muss ein Datum mit Uhrzeit eingetragen sein.",
+            })
+
         stage_errors = {}
 
         if self.stage_id is not None:
@@ -1540,13 +1560,8 @@ class Match(models.Model):
         *args,
         **kwargs,
     ):
-        self.home_team = (
-            self.home_team.strip()
-        )
-
-        self.away_team = (
-            self.away_team.strip()
-        )
+        self.home_team = canonical_team_name(self.home_team.strip())
+        self.away_team = canonical_team_name(self.away_team.strip())
 
         # Erzwingt die Turnierkonsistenz auch bei
         # programmatischen Änderungen außerhalb
@@ -1595,6 +1610,7 @@ class Match(models.Model):
         return (
             self.source_status in self.BLOCKED_TIP_STATUSES
             or self.predictions_visible_at(at)
+            or (self.kickoff_is_provisional and self.kickoff is not None and at >= self.kickoff)
         )
 
     def predictions_visible_at(self, at: datetime) -> bool:
@@ -1604,7 +1620,7 @@ class Match(models.Model):
             return False
         return (
             self.source_status in (self.SourceStatus.LIVE, self.SourceStatus.FINISHED)
-            or (self.kickoff is not None and at >= self.kickoff)
+            or (not self.kickoff_is_provisional and self.kickoff is not None and at >= self.kickoff)
         )
 
     @property
@@ -2201,7 +2217,7 @@ class BonusPrediction(models.Model):
                 self.group.tournament_id
             )
 
-        self.value = self.value.strip()
+        self.value = canonical_team_name(self.value.strip())
 
         self.clean()
 

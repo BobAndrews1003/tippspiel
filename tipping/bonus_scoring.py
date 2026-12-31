@@ -8,6 +8,7 @@ from .models import (
     Match,
     Tournament,
 )
+from .team_names import canonical_team_name
 
 
 def normalize_bonus_value(value: str) -> str:
@@ -15,11 +16,13 @@ def normalize_bonus_value(value: str) -> str:
     Vereinheitlicht Bonuswerte für den Vergleich.
     """
 
-    return (value or "").strip().lower()
+    return canonical_team_name((value or "").strip()).lower()
 
 
 def get_bonus_lock_time(
     tournament: Tournament,
+    *,
+    lock: bool = False,
 ) -> datetime | None:
     """
     Bonustipps werden mit dem ersten Saisonspiel gesperrt.
@@ -28,24 +31,22 @@ def get_bonus_lock_time(
     als Ersatz verwendet.
     """
 
-    first_kickoff = (
-        Match.objects
-        .filter(
-            tournament=tournament,
-            kickoff__isnull=False,
-        )
-        .order_by("kickoff")
-        .values_list(
-            "kickoff",
-            flat=True,
-        )
+    fixtures = Match.objects.filter(tournament=tournament, kickoff__isnull=False)
+    if lock:
+        fixtures = fixtures.select_for_update()
+    first_match = (
+        fixtures
+        .order_by("kickoff", "pk")
+        .values_list("kickoff", "kickoff_is_provisional")
         .first()
     )
+    if first_match:
+        kickoff, provisional = first_match
+        if provisional and tournament.season_start:
+            return min(kickoff, tournament.season_start)
+        return kickoff
 
-    return (
-        first_kickoff
-        or tournament.season_start
-    )
+    return tournament.season_start
 
 
 def bonus_is_revealed(

@@ -29,7 +29,7 @@
               <p style="margin:8px 0;color:#dce5f8;line-height:1.45;">
                 <strong>{{ match.home_team }} – {{ match.away_team }}</strong><br>
                 <span style="color:#a9b6d6;">
-                  {{ match.kickoff|date:"d/m/Y H:i" }} (hora de Ecuador)
+                  {% if match.kickoff_is_provisional %}Cierre provisional · {% endif %}{{ match.kickoff|date:"d/m/Y H:i" }} (hora de Ecuador)
                 </span>
               </p>
             {% endfor %}

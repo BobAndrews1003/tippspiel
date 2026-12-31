@@ -232,6 +232,7 @@ Optionale Worker-Anpassungen:
 | `ACCOUNT_RETENTION_NOTICE_BATCH_SIZE` | `100` |
 | `ACCOUNT_RETENTION_NOTICE_POLL_SECONDS` | `86400` |
 | `ACCOUNT_RETENTION_NOTICE_CLAIM_STALE_MINUTES` | `60` |
+| `LIGAPRO_SCHEDULE_SYNC_ENABLED` | `0` lokal, `1` im Railway-Worker |
 | `LIGAPRO_SYNC_ENABLED` | `0`; nach geprüftem Test auf `1` setzen |
 | `LIGAPRO_SYNC_LIVE_SECONDS` | `120` |
 | `LIGAPRO_SYNC_IDLE_SECONDS` | `21600` |
@@ -338,10 +339,10 @@ Befehl Anstoßzeiten und Ergebnisse:
 python manage.py sync_ligapro --apply
 ```
 
-Im automatischen Betrieb setzt nur der `standing-worker`
-`LIGAPRO_SYNC_ENABLED=1`. Er prüft rund um laufende Spiele im
-Zwei-Minuten-Takt und sonst deutlich seltener; ein zusätzlicher Service
-ist nicht nötig. Live-Punkte erscheinen nur vorläufig in `En vivo`.
+Der `standing-worker` kann bestätigte Anstoßzeiten regelmäßig übernehmen.
+Mit `LIGAPRO_SYNC_ENABLED=1` aktualisiert er zusätzlich die Spielstände.
+Dann prüft er rund um laufende Spiele im Zwei-Minuten-Takt und sonst
+deutlich seltener. Live-Punkte erscheinen nur vorläufig in `En vivo`.
 Erst der Status `Played` schreibt das Endergebnis und aktualisiert die
 Gesamtwertung. Einzelheiten, Sicherheitsgrenzen und der manuelle
 Rückfallweg stehen in [`docs/ligapro-sync.md`](docs/ligapro-sync.md).

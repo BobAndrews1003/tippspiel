@@ -21,6 +21,7 @@ from tipping.management.commands.import_matches import (
     _stage_code,
     _to_int,
 )
+from tipping.team_names import canonical_team_name
 
 
 EXPECTED_STAGE_COUNTS = {
@@ -106,8 +107,8 @@ def load_expected_schedule(
 
                 expected.add(
                     (
-                        home_team,
-                        away_team,
+                        canonical_team_name(home_team),
+                        canonical_team_name(away_team),
                         matchday,
                         str(stage_code),
                         stage_round,
@@ -198,15 +199,22 @@ def validate_ligapro_schedule(
             "Der LigaPro-Spielplan enthält doppelte Partien."
         )
 
-    actual_schedule = set(
-        matches.values_list(
+    actual_schedule = {
+        (
+            canonical_team_name(home),
+            canonical_team_name(away),
+            day,
+            stage,
+            round_number,
+        )
+        for home, away, day, stage, round_number in matches.values_list(
             "home_team",
             "away_team",
             "matchday",
             "stage__code",
             "stage_round",
         )
-    )
+    }
 
     if actual_schedule != expected_schedule:
         missing_count = len(

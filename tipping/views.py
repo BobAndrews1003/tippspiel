@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from datetime import timedelta
 from urllib.parse import urlencode, urlsplit
 
 from typing import Optional
@@ -716,22 +717,40 @@ def dashboard(request):
     participant_count = GroupMembership.objects.filter(group=group).count()
 
     upcoming = open_matches(now).filter(tournament_id__in=tournaments)
-    complete_prediction = Prediction.objects.filter(
+    complete_predictions = Prediction.objects.filter(
         group=group,
         user=request.user,
         match_id=OuterRef("pk"),
         pred_home__isnull=False,
         pred_away__isnull=False,
     )
+    has_prediction = Exists(complete_predictions)
     prediction_progress = upcoming.aggregate(
         total=Count("pk"),
-        completed=Count("pk", filter=Exists(complete_prediction)),
+        completed=Count("pk", filter=has_prediction),
+        pending_within_24h=Count(
+            "pk",
+            filter=Q(kickoff__lte=now + timedelta(hours=24)) & ~has_prediction,
+        ),
     )
-    next_match = (
+    upcoming_by_kickoff = (
         upcoming.select_related("tournament", "stage")
         .order_by("kickoff", "tournament_id", "matchday", "pk")
-        .first()
     )
+    next_match = upcoming_by_kickoff.first()
+    missing_predictions = prediction_progress["total"] - prediction_progress["completed"]
+    featured_match = next_match
+    next_pending_tip_url = None
+    if missing_predictions:
+        pending_match = upcoming_by_kickoff.filter(~has_prediction).first()
+        if pending_match:
+            featured_match = pending_match
+            next_pending_tip_url = match_tip_url(
+                group.id,
+                pending_match.tournament_id,
+                pending_match.matchday,
+                match_id=pending_match.pk,
+            )
     awaiting_kickoff = next_match is None and _unscheduled_matches(tournaments).exists()
 
     # Ein Spieltag gehört immer zu einem Wettbewerb, auch bei gleicher Nummer.
@@ -1010,11 +1029,14 @@ def dashboard(request):
         {
             "group": group,
             "next_match": next_match,
-            "next_matchday_label": matchday_label_for_match(next_match) if next_match else None,
+            "featured_match": featured_match,
+            "featured_matchday_label": matchday_label_for_match(featured_match) if featured_match else None,
+            "next_pending_tip_url": next_pending_tip_url,
             "awaiting_kickoff": awaiting_kickoff,
             "open_matches_count": prediction_progress["total"],
             "completed_open_predictions": prediction_progress["completed"],
-            "missing_predictions": prediction_progress["total"] - prediction_progress["completed"],
+            "missing_predictions": missing_predictions,
+            "pending_predictions_within_24h": prediction_progress["pending_within_24h"],
             "participant_count": participant_count,
             "user_position": user_position,
             "user_total_points": user_total_points,
@@ -1024,6 +1046,7 @@ def dashboard(request):
             "last_result": performance_rows[0] if performance_rows else None,
             "last_matchday_points": performance_rows[0]["points"] if performance_rows else None,
             "bonus_reveal": bonus_reveal,
+            "bonus_lock_time": bonus_lock_time,
             "performance_rows": performance_rows,
             "average_matchday_points": (
                 round(sum(points for _, points in round_points) / len(round_points), 1)
@@ -1062,9 +1085,6 @@ def tippen(request, group_id=None):
         raise Http404
 
     now = timezone.now()
-    bonus_lock_time = get_bonus_lock_time(group.tournament)
-    bonus_tips_open = bonus_lock_time is None or now < bonus_lock_time
-
     requested_matchday = _parse_positive_database_id(request.GET.get("md"))
     requested_tournament = tournaments.get(requested_tournament_id)
     is_submission = request.method == "POST"
@@ -1105,69 +1125,23 @@ def tippen(request, group_id=None):
             tournament_id, matchday = next_round or (group.tournament_id, None)
             tournament = tournaments[tournament_id]
 
-    matches = []
-    if matchday is not None:
-        matches = list(
-            Match.objects.filter(tournament=tournament, matchday=matchday)
-            .select_related("stage", "tournament")
-            .order_by("stage__sort_order", F("kickoff").asc(nulls_last=True), "home_team")
-        )
+    round_matches = (
+        Match.objects.filter(tournament=tournament, matchday=matchday)
+        .select_related("stage", "tournament")
+        .order_by("stage__sort_order", F("kickoff").asc(nulls_last=True), "home_team")
+    )
+    matches = list(round_matches.all()) if matchday is not None else []
     if is_submission and not matches:
         messages.warning(request, "Esta fecha ya no está disponible. Vuelve a abrir tus pronósticos.")
         return redirect(tip_url)
 
     round_url = match_tip_url(group.id, tournament.id, matchday) if matches else tip_url
-    prev_round_url = next_round_url = None
-    selectable_rounds = [(tournament_id, number) for tournament_id, number, _, _ in rounds]
-    selected_round = (tournament.id, matchday)
-    if selected_round in selectable_rounds:
-        index = selectable_rounds.index(selected_round)
-        if index > 0:
-            prev_round_url = match_tip_url(group.id, *selectable_rounds[index - 1])
-        if index + 1 < len(selectable_rounds):
-            next_round_url = match_tip_url(group.id, *selectable_rounds[index + 1])
+    invalid_values = {}
+    match_notices = {}
 
-    metadata = build_matchday_metadata(tournament, [matchday])[matchday] if matches else None
-
-    # --------------------------------------------------------------
-    # Eigene vorhandene Tipps
-    # --------------------------------------------------------------
-
-    predictions = {
-        prediction.match_id: prediction
-        for prediction in (
-            Prediction.objects
-            .filter(
-                user=request.user,
-                group=group,
-                match__in=matches,
-            )
-        )
-    }
-
-    rows = [
-        {
-            "match": match,
-            "stage_label": stage_label_for_match(
-                match
-            ),
-            "pred": predictions.get(
-                match.id
-            ),
-            "is_locked": match.is_locked_at(now),
-        }
-        for match in matches
-    ]
-
-    # --------------------------------------------------------------
-    # Tipps speichern
-    # --------------------------------------------------------------
-
-    if request.method == "POST":
+    if is_submission:
         saved = 0
-        skipped_locked = 0
-        skipped_invalid = 0
-        skipped_unscheduled = 0
+        match_removed = False
 
         with transaction.atomic():
             locked_group = _lock_playing_group(group.id)
@@ -1227,89 +1201,47 @@ def tippen(request, group_id=None):
             }
 
             for original_match in matches:
-                match = locked_matches.get(
-                    original_match.id
-                )
+                submitted = {
+                    side: request.POST.get(f"pred_{side}_{original_match.pk}", "").strip()
+                    for side in ("home", "away")
+                }
+                if not any(submitted.values()):
+                    continue
 
+                match = locked_matches.get(original_match.pk)
                 if match is None:
-                    skipped_invalid += 1
+                    match_removed = True
                     continue
 
-                home_key = (
-                    f"pred_home_{match.id}"
-                )
+                scores = {}
+                errors = {}
+                for side, team in (("home", match.home_team), ("away", match.away_team)):
+                    value = submitted[side]
+                    if not value:
+                        errors[side] = f"Ingresa los goles de {team}."
+                        continue
 
-                away_key = (
-                    f"pred_away_{match.id}"
-                )
+                    try:
+                        goals = int(value) if len(value) <= 3 else None
+                    except ValueError:
+                        goals = None
 
-                home_value = (
-                    request.POST
-                    .get(
-                        home_key,
-                        "",
-                    )
-                    .strip()
-                )
+                    if goals is None or not 0 <= goals <= MAX_GOALS:
+                        errors[side] = f"Los goles de {team} deben ser un número entero entre 0 y {MAX_GOALS}."
+                    else:
+                        scores[side] = goals
 
-                away_value = (
-                    request.POST
-                    .get(
-                        away_key,
-                        "",
-                    )
-                    .strip()
-                )
-
-                # Leere oder unvollständige Eingaben
-                # werden nicht verändert.
-                if (
-                    home_value == ""
-                    or away_value == ""
-                ):
-                    continue
-
-                # Sehr lange manipulierte Zahlenwerte
-                # bereits vor int() verwerfen.
-                if (
-                    len(home_value) > 3
-                    or len(away_value) > 3
-                ):
-                    skipped_invalid += 1
-                    continue
-
-                try:
-                    pred_home = int(
-                        home_value
-                    )
-
-                    pred_away = int(
-                        away_value
-                    )
-
-                except (
-                    TypeError,
-                    ValueError,
-                ):
-                    skipped_invalid += 1
-                    continue
-
-                if not (
-                    0 <= pred_home <= MAX_GOALS
-                    and
-                    0 <= pred_away <= MAX_GOALS
-                ):
-                    skipped_invalid += 1
-                    continue
-
-                # Die Frist möglichst unmittelbar vor dem
-                # tatsächlichen Schreiben prüfen.
                 if match.is_locked_at(timezone.now()):
-                    skipped_locked += 1
+                    match_notices[match.pk] = "El partido está cerrado para pronósticos."
                     continue
-
                 if match.kickoff is None:
-                    skipped_unscheduled += 1
+                    match_notices[match.pk] = "Los pronósticos se habilitan cuando se confirma el horario del partido."
+                    continue
+                if errors:
+                    invalid_values[match.pk] = {
+                        "values": {side: value if len(value) <= 3 else "" for side, value in submitted.items()},
+                        "errors": errors,
+                    }
                     continue
 
                 Prediction.objects.update_or_create(
@@ -1317,8 +1249,8 @@ def tippen(request, group_id=None):
                     group=group,
                     match=match,
                     defaults={
-                        "pred_home": pred_home,
-                        "pred_away": pred_away,
+                        "pred_home": scores["home"],
+                        "pred_away": scores["away"],
                         "points": None,
                         "score_category": None,
                         "scored_at": None,
@@ -1327,64 +1259,87 @@ def tippen(request, group_id=None):
 
                 saved += 1
 
-        # ----------------------------------------------------------
-        # Rückmeldungen
-        # ----------------------------------------------------------
+        if saved:
+            if saved == 1:
+                messages.success(request, "Guardaste 1 pronóstico.")
+            else:
+                messages.success(request, f"Guardaste {saved} pronósticos.")
+        if invalid_values or match_notices:
+            messages.error(request, "Revisa los partidos indicados.")
+        if match_removed:
+            messages.warning(request, "Un partido ya no está disponible en esta fecha.")
 
-        if saved > 0:
-            messages.success(
-                request,
-                (
-                    f"Se guardaron correctamente "
-                    f"{saved} pronóstico(s)."
-                ),
-            )
+        if not invalid_values and not match_notices:
+            if not saved and not match_removed:
+                messages.info(request, "Completa al menos un marcador para guardar tu pronóstico.")
+            return redirect(round_url)
 
-        if skipped_locked > 0:
-            messages.warning(
-                request,
-                (
-                    f"{skipped_locked} partido(s) "
-                    "ya estaban bloqueados y no "
-                    "fueron modificados."
-                ),
-            )
+        # Vorhandene und neu gespeicherte Tipps nach Teilfehlern erneut laden.
+        now = timezone.now()
+        matches = list(round_matches)
+        rounds = _tip_rounds(tournaments, now)
 
-        if skipped_invalid > 0:
-            messages.error(
-                request,
-                (
-                    f"{skipped_invalid} pronóstico(s) "
-                    "contenían valores no válidos."
-                ),
-            )
+    prev_round_url = next_round_url = None
+    selectable_rounds = [(tournament_id, number) for tournament_id, number, _, _ in rounds]
+    selected_round = (tournament.id, matchday)
+    if selected_round in selectable_rounds:
+        index = selectable_rounds.index(selected_round)
+        if index > 0:
+            prev_round_url = match_tip_url(group.id, *selectable_rounds[index - 1])
+        if index + 1 < len(selectable_rounds):
+            next_round_url = match_tip_url(group.id, *selectable_rounds[index + 1])
 
-        if skipped_unscheduled > 0:
-            messages.warning(
-                request,
-                "Los pronósticos se habilitan cuando se confirma el horario del partido.",
-            )
+    matchdays_by_tournament = defaultdict(list)
+    for tournament_id, number in selectable_rounds:
+        matchdays_by_tournament[tournament_id].append(number)
 
-        if (
-            saved == 0
-            and skipped_locked == 0
-            and skipped_invalid == 0
-            and skipped_unscheduled == 0
-        ):
-            messages.info(
-                request,
-                (
-                    "No se introdujeron nuevos "
-                    "pronósticos."
-                ),
-            )
+    metadata = None
+    matchday_options = []
+    for competition in tournaments.values():
+        competition_rounds = build_matchday_metadata(
+            competition, sorted(matchdays_by_tournament[competition.id]),
+        )
+        for number, info in competition_rounds.items():
+            selected = (competition.id, number) == selected_round
+            if selected:
+                metadata = info
 
-        return redirect(round_url)
+            label = info.label
+            if len(info.stage_names) == 1:
+                label = f"{info.stage_names[0]} · Fecha {info.stage_round or number}"
+            matchday_options.append({
+                "url": match_tip_url(group.id, competition.id, number),
+                "label": f"{competition.name} · {label}",
+                "selected": selected,
+            })
 
-    # --------------------------------------------------------------
-    # Seite anzeigen
-    # --------------------------------------------------------------
+    predictions = {
+        prediction.match_id: prediction
+        for prediction in Prediction.objects.filter(user=request.user, group=group, match__in=matches)
+    }
+    rows = []
+    for match in matches:
+        prediction = predictions.get(match.pk)
+        saved_values = {
+            "home": prediction.pred_home if prediction and prediction.pred_home is not None else "",
+            "away": prediction.pred_away if prediction and prediction.pred_away is not None else "",
+        }
+        is_locked = match.is_locked_at(now)
+        can_tip = not is_locked and match.kickoff is not None
+        draft = invalid_values.get(match.pk, {}) if can_tip else {}
+        rows.append({
+            "match": match,
+            "stage_label": stage_label_for_match(match),
+            "is_locked": is_locked,
+            "can_tip": can_tip,
+            "saved_values": saved_values,
+            "saved": all(value != "" for value in saved_values.values()),
+            "values": draft.get("values", saved_values),
+            "errors": draft.get("errors", {}),
+            "notice": match_notices.get(match.pk),
+        })
 
+    bonus_lock_time = get_bonus_lock_time(group.tournament)
     return render(
         request,
         "tipping/tippen.html",
@@ -1394,13 +1349,17 @@ def tippen(request, group_id=None):
             "tournament": tournament,
             "matchday": matchday if matches else None,
             "matchday_label": metadata.label if metadata else None,
+            "matchday_options": matchday_options,
             "rows": rows,
             "show_stage_labels": metadata.is_final if metadata else False,
             "prev_round_url": prev_round_url,
             "next_round_url": next_round_url,
-            "bonus_tips_open": bonus_tips_open,
+            "can_save_predictions": any(row["can_tip"] for row in rows),
+            "max_goals": MAX_GOALS,
+            "bonus_tips_open": bonus_lock_time is None or now < bonus_lock_time,
         },
     )
+
 
 @login_required
 @require_safe
@@ -3755,9 +3714,10 @@ def group_prediction_history(request, group_id):
     hidden_statuses = (Match.SourceStatus.CANCELLED, Match.SourceStatus.POSTPONED)
     visible_to_members = Q(match__home_score__isnull=False, match__away_score__isnull=False) | (
         ~Q(match__source_status__in=hidden_statuses)
-        & (Q(match__kickoff__lte=now) | Q(match__source_status__in=(
-            Match.SourceStatus.LIVE, Match.SourceStatus.FINISHED,
-        )))
+        & (
+            Q(match__kickoff__lte=now, match__kickoff_is_provisional=False)
+            | Q(match__source_status__in=(Match.SourceStatus.LIVE, Match.SourceStatus.FINISHED))
+        )
     )
     changes = (
         DelegatedPredictionChange.objects.filter(participant__group=group)
@@ -4728,22 +4688,8 @@ def bonus_tips(request, group_id=None):
                     .get(pk=tournament.pk)
                 )
 
-                first_match = (
-                    Match.objects
-                    .select_for_update()
-                    .filter(
-                        tournament=locked_tournament,
-                        kickoff__isnull=False,
-                    )
-                    .order_by("kickoff")
-                    .first()
-                )
-
-                current_lock_time = (
-                    first_match.kickoff
-                    if first_match
-                    else locked_tournament.season_start
-                )
+                # Dieselbe Frist wie in der Anzeige, unter der Turniersperre.
+                current_lock_time = get_bonus_lock_time(locked_tournament, lock=True)
 
                 # Frist unmittelbar vor dem Schreiben
                 # erneut serverseitig kontrollieren.

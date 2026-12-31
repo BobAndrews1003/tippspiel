@@ -11,6 +11,7 @@ from tipping.models import (
     Tournament,
     TournamentStage,
 )
+from tipping.team_names import canonical_team_name
 from tipping.tournament_stages import ensure_default_stages
 
 
@@ -160,6 +161,7 @@ class Command(BaseCommand):
                     skipped += 1
                     continue
 
+                home, away = canonical_team_name(home), canonical_team_name(away)
                 kickoff = timezone.make_aware(kickoff_dt, timezone.get_current_timezone())
 
                 # Convert matchday to int (or None)

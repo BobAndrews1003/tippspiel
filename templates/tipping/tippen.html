@@ -8,6 +8,8 @@
   {% endif %}
 {% endblock %}
 
+{% block app_messages %}{% endblock %}
+
 {% block content %}
   <div class="container tip-entry-page">
 
@@ -40,58 +42,85 @@
         </div>
 
         {% if matchday or bonus_tips_open %}
-          <div class="toolbar-nav">
-
-            {% if bonus_tips_open %}
-              <a
-                href="{% url 'group_bonus_tips' group.id %}"
-                class="btn small"
-              >
-                Pronósticos especiales
-              </a>
+          <div class="tip-page-navigation">
+            {% if matchday_options %}
+              <details class="tip-round-picker">
+                <summary class="btn small">Ir a</summary>
+                <ul class="tip-round-options" aria-label="Fechas disponibles" tabindex="0">
+                  {% for option in matchday_options %}
+                    <li>
+                      <a href="{{ option.url }}"{% if option.selected %} aria-current="page"{% endif %}>
+                        {{ option.label }}
+                      </a>
+                    </li>
+                  {% endfor %}
+                </ul>
+              </details>
             {% endif %}
 
-            {% if matchday %}
-              {% if prev_round_url %}
+            <div class="toolbar-nav">
+
+              {% if bonus_tips_open %}
                 <a
-                  href="{{ prev_round_url }}"
+                  href="{% url 'group_bonus_tips' group.id %}"
                   class="btn small"
-                  aria-label="Fecha anterior"
                 >
-                  ◀
+                  Pronósticos especiales
                 </a>
-              {% else %}
-                <span
-                  class="btn small disabled"
-                  aria-hidden="true"
-                >
-                  ◀
-                </span>
               {% endif %}
 
-              {% if next_round_url %}
-                <a
-                  href="{{ next_round_url }}"
-                  class="btn small"
-                  aria-label="Fecha siguiente"
-                >
-                  ▶
-                </a>
-              {% else %}
-                <span
-                  class="btn small disabled"
-                  aria-hidden="true"
-                >
-                  ▶
-                </span>
-              {% endif %}
-            {% endif %}
+              {% if matchday %}
+                {% if prev_round_url %}
+                  <a
+                    href="{{ prev_round_url }}"
+                    class="btn small"
+                    aria-label="Fecha anterior"
+                  >
+                    ◀
+                  </a>
+                {% else %}
+                  <span
+                    class="btn small disabled"
+                    aria-hidden="true"
+                  >
+                    ◀
+                  </span>
+                {% endif %}
 
+                {% if next_round_url %}
+                  <a
+                    href="{{ next_round_url }}"
+                    class="btn small"
+                    aria-label="Fecha siguiente"
+                  >
+                    ▶
+                  </a>
+                {% else %}
+                  <span
+                    class="btn small disabled"
+                    aria-hidden="true"
+                  >
+                    ▶
+                  </span>
+                {% endif %}
+              {% endif %}
+
+            </div>
           </div>
         {% endif %}
 
       </div>
     </section>
+
+    {% if messages %}
+      <div class="stack tip-entry-feedback">
+        {% for message in messages %}
+          <div class="alert" role="{% if 'error' in message.tags or 'warning' in message.tags %}alert{% else %}status{% endif %}">
+            {{ message }}
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
 
     <!-- =====================================================
          TIPPS
@@ -119,6 +148,9 @@
             {% endif %}
 
             <article
+              id="partido-{{ row.match.id }}"
+              data-tip-card
+              tabindex="-1"
               class="
                 card
                 tip-match-card
@@ -134,6 +166,7 @@
 
                 {% if row.match.kickoff and row.match.source_status != "postponed" and row.match.source_status != "cancelled" %}
                   <time datetime="{{ row.match.kickoff|date:'c' }}">
+                    {% if row.match.kickoff_is_provisional %}Cierre provisional · {% endif %}
                     {{ row.match.kickoff|date:"d/m/Y · H:i" }}
                   </time>
                 {% endif %}
@@ -144,7 +177,7 @@
                   <span class="tip-match-status tip-match-status--locked">Aplazado</span>
                 {% elif row.is_locked %}
                   <span class="tip-match-status tip-match-status--locked">Cerrado</span>
-                {% elif not row.match.kickoff %}
+                {% elif row.match.kickoff_is_provisional or not row.match.kickoff %}
                   <span class="tip-match-status">Horario por confirmar</span>
                 {% else %}
                   <span class="tip-match-status tip-match-status--open">
@@ -153,10 +186,6 @@
                 {% endif %}
 
               </div>
-
-              {% if row.match.show_result_basis %}
-                <p class="muted small">Puntuación: {{ row.match.get_result_basis_display }}</p>
-              {% endif %}
 
               <!-- Spielpaarung -->
 
@@ -176,6 +205,10 @@
                 <span class="tip-match-team tip-match-team--away">
                   {{ row.match.away_team }}
                 </span>
+
+                {% if row.match.show_result_basis %}
+                  <p class="tip-match-rule muted small">Puntuación: {{ row.match.get_result_basis_display }}</p>
+                {% endif %}
 
               </div>
 
@@ -203,15 +236,20 @@
                       inputmode="numeric"
                       pattern="[0-9]*"
                       min="0"
-                      max="99"
+                      max="{{ max_goals }}"
                       step="1"
                       autocomplete="off"
                       id="pred_home_{{ row.match.id }}"
                       name="pred_home_{{ row.match.id }}"
                       class="tip-score-input"
-                      value="{% if row.pred %}{{ row.pred.pred_home }}{% endif %}"
+                      value="{{ row.values.home }}"
+                      data-saved-score="{{ row.saved_values.home }}"
                       aria-label="Goles de {{ row.match.home_team }}"
-                      {% if row.is_locked or not row.match.kickoff %}
+                      {% if row.errors.home %}
+                        aria-invalid="true"
+                        aria-describedby="pred_home_error_{{ row.match.id }}"
+                      {% endif %}
+                      {% if not row.can_tip %}
                         disabled
                       {% endif %}
                     >
@@ -237,15 +275,20 @@
                       inputmode="numeric"
                       pattern="[0-9]*"
                       min="0"
-                      max="99"
+                      max="{{ max_goals }}"
                       step="1"
                       autocomplete="off"
                       id="pred_away_{{ row.match.id }}"
                       name="pred_away_{{ row.match.id }}"
                       class="tip-score-input"
-                      value="{% if row.pred %}{{ row.pred.pred_away }}{% endif %}"
+                      value="{{ row.values.away }}"
+                      data-saved-score="{{ row.saved_values.away }}"
                       aria-label="Goles de {{ row.match.away_team }}"
-                      {% if row.is_locked or not row.match.kickoff %}
+                      {% if row.errors.away %}
+                        aria-invalid="true"
+                        aria-describedby="pred_away_error_{{ row.match.id }}"
+                      {% endif %}
+                      {% if not row.can_tip %}
                         disabled
                       {% endif %}
                     >
@@ -253,10 +296,31 @@
 
                 </div>
 
-                {% if row.is_locked %}
-                  <span class="tip-score-note">
-                    Este pronóstico ya no puede modificarse.
+                {% if row.can_tip or row.saved %}
+                  <span
+                    class="tip-score-note tip-score-status"
+                    data-tip-status
+                    data-saved-status="{% if row.saved %}Guardado{% endif %}"
+                    data-tip-state="{% if row.errors %}changed{% elif row.saved %}saved{% endif %}"
+                    role="status"
+                    {% if not row.saved and not row.errors %}hidden{% endif %}
+                  >
+                    {% if row.errors %}Cambios sin guardar{% elif row.saved %}Guardado{% endif %}
                   </span>
+                {% endif %}
+
+                {% if row.errors.home %}
+                  <p class="tip-score-error" id="pred_home_error_{{ row.match.id }}">
+                    {{ row.errors.home }}
+                  </p>
+                {% endif %}
+                {% if row.errors.away %}
+                  <p class="tip-score-error" id="pred_away_error_{{ row.match.id }}">
+                    {{ row.errors.away }}
+                  </p>
+                {% endif %}
+                {% if row.notice %}
+                  <p class="tip-score-error">{{ row.notice }}</p>
                 {% endif %}
 
               </div>
@@ -270,14 +334,16 @@
 
         <!-- Speichern -->
 
-        <div class="tip-save-area">
-          <button
-            type="submit"
-            class="btn primary tip-save-button"
-          >
-            Guardar pronósticos
-          </button>
-        </div>
+        {% if can_save_predictions %}
+          <div class="tip-save-area">
+            <button
+              type="submit"
+              class="btn primary tip-save-button"
+            >
+              Guardar pronósticos
+            </button>
+          </div>
+        {% endif %}
 
       </form>
 
@@ -297,4 +363,38 @@
     {% endif %}
 
   </div>
+{% endblock %}
+
+{% block extra_js %}
+  {{ block.super }}
+  <script nonce="{{ csp_nonce }}">
+    (function () {
+      const tipForm = document.querySelector(".tip-entry-form");
+      if (!tipForm) return;
+
+      tipForm.addEventListener("input", (event) => {
+        const field = event.target;
+        if (!field.matches(".tip-score-input")) return;
+
+        const card = field.closest("[data-tip-card]");
+        const status = card.querySelector("[data-tip-status]");
+        const fields = [...card.querySelectorAll(".tip-score-input")];
+        const hasChanges = fields.some((input) => (
+          input.validity.badInput || input.value !== input.dataset.savedScore
+        ));
+        const label = hasChanges ? "Cambios sin guardar" : status.dataset.savedStatus;
+
+        if (status.textContent.trim() !== label) {
+          status.textContent = label;
+        }
+        status.dataset.tipState = hasChanges ? "changed" : (label ? "saved" : "");
+        status.hidden = !label;
+      });
+
+      const fieldToCorrect = tipForm.querySelector('.tip-score-input[aria-invalid="true"]');
+      if (fieldToCorrect) {
+        fieldToCorrect.focus();
+      }
+    })();
+  </script>
 {% endblock %}

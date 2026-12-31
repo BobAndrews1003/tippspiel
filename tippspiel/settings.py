@@ -1118,6 +1118,11 @@ if TIP_REMINDER_POLL_SECONDS < 60:
 # Die öffentliche LigaPro-Datenquelle ist absichtlich opt-in. So
 # erfolgen weder lokal noch in einer neuen Produktionsumgebung
 # unbeabsichtigte externe Abfragen.
+LIGAPRO_SCHEDULE_SYNC_ENABLED = env_bool(
+    "LIGAPRO_SCHEDULE_SYNC_ENABLED",
+    default=False,
+)
+
 LIGAPRO_SYNC_ENABLED = env_bool(
     "LIGAPRO_SYNC_ENABLED",
     default=False,
@@ -1177,7 +1182,7 @@ LIGAPRO_SYNC_USER_AGENT = os.environ.get(
 ).strip()
 
 
-if LIGAPRO_SYNC_ENABLED:
+if LIGAPRO_SYNC_ENABLED or LIGAPRO_SCHEDULE_SYNC_ENABLED:
     parsed_ligapro_url = urlsplit(
         LIGAPRO_SYNC_URL
     )

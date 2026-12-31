@@ -36,6 +36,12 @@ done
 echo "Datenbankschema ist aktuell."
 echo "Starte Standing-Worker ..."
 
+if [ -n "${RAILWAY_ENVIRONMENT_ID:-}" ]
+then
+    export LIGAPRO_SCHEDULE_SYNC_ENABLED="${LIGAPRO_SCHEDULE_SYNC_ENABLED:-1}"
+    export LIGAPRO_SYNC_TOURNAMENT="${LIGAPRO_SYNC_TOURNAMENT:-LigaPro 2027}"
+fi
+
 exec python manage.py process_standing_jobs \
     --watch \
     --limit "${STANDING_JOB_BATCH_SIZE:-10}" \

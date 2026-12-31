@@ -281,6 +281,58 @@ class MultiTournamentGroupTests(TestCase):
         self.assertEqual(response.context["last_matchday_points"], 5)
         self.assertEqual(response.context["average_matchday_points"], 3.5)
 
+    def test_dashboard_opens_the_first_missing_tip_in_its_competition(self):
+        now = timezone.now()
+        already_tipped = Match.objects.create(
+            tournament=self.ligapro, matchday=1, kickoff=now + timedelta(hours=2),
+            home_team="Liga A", away_team="Liga B",
+        )
+        missing = Match.objects.create(
+            tournament=self.copa, matchday=1, kickoff=now + timedelta(hours=3),
+            home_team="Copa A", away_team="Copa B",
+        )
+        Match.objects.create(
+            tournament=self.ligapro, matchday=2, kickoff=now + timedelta(days=7),
+            home_team="Liga C", away_team="Liga D",
+        )
+        Match.objects.create(
+            tournament=self.ligapro, matchday=2, kickoff=now + timedelta(hours=1),
+            source_status=Match.SourceStatus.POSTPONED, home_team="Aplazado", away_team="Liga E",
+        )
+        Prediction.objects.create(
+            group=self.group, user=self.user, match=already_tipped, pred_home=0, pred_away=0,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("dashboard"))
+        path = reverse(
+            "group_tip_redirect", args=[self.group.id], query={"competition": self.copa.pk, "md": 1},
+        )
+        self.assertEqual(response.context["next_match"], already_tipped)
+        self.assertEqual(response.context["featured_match"], missing)
+        self.assertEqual(response.context["missing_predictions"], 2)
+        self.assertEqual(response.context["pending_predictions_within_24h"], 1)
+        self.assertContains(response, "Te falta 1 pronóstico en las próximas 24 h.")
+        self.assertEqual(response.context["next_pending_tip_url"], f"{path}#partido-{missing.pk}")
+
+        tip_page = self.client.get(path)
+        self.assertContains(tip_page, f'id="partido-{missing.pk}"')
+        options = tip_page.context["matchday_options"]
+        self.assertEqual(
+            [(option["label"], option["selected"]) for option in options],
+            [("LigaPro 2027 · Fecha 1", False), ("LigaPro 2027 · Fecha 2", False),
+             ("Copa Ecuador 2027 · Fecha 1", True)],
+        )
+        self.assertEqual(options[-1]["url"], path)
+
+        Prediction.objects.create(
+            group=self.group, user=self.user, match=missing, pred_home=1, pred_away=0,
+        )
+        response = self.client.get(reverse("dashboard"))
+        self.assertEqual(response.context["pending_predictions_within_24h"], 0)
+        self.assertNotContains(response, "en las próximas 24 h.")
+        self.assertContains(response, "Completar pronósticos")
+
     def test_pronosticar_uses_earliest_open_round_and_arrows_cross_competitions(self):
         now = timezone.now()
         cup_match = Match.objects.create(

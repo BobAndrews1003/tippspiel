@@ -40,9 +40,11 @@ Alternativ erfolgt die Einrichtung vollständig im Admin:
 
 `ligapro_2027.csv` enthält die 240 Paarungen der regulären Saison sowie
 die veröffentlichten Anstoßzeiten der ersten Fecha in der Zeitzone von
-Ecuador. Weitere Spieltage erscheinen mit „Horario por confirmar“, bis
-im Spiel-Admin eine konkrete Anstoßzeit eingetragen wird. Erst dann wird
-die Tippabgabe für die betreffende Partie geöffnet.
+Ecuador. Die Starttage der veröffentlichten Rundenfenster stehen in
+`ligapro_2027_matchdays.csv`. Partien ohne bestätigte Uhrzeit sind bis
+00:00 Uhr Ecuador-Zeit am ersten Tag des Rundenfensters tippbar. In der
+App wird das als „Cierre provisional“ ausgewiesen. Fremde Tipps werden
+mit dem bestätigten Anstoß oder dem gemeldeten Spielbeginn sichtbar.
 
 ```bash
 python manage.py migrate
@@ -51,9 +53,10 @@ python manage.py import_ligapro_2027 --apply
 ```
 
 Der erste Importaufruf prüft die Datei und zeigt die geplanten Änderungen.
-Der zweite speichert sie in einer Transaktion. Bereits erfasste Anstoßzeiten
-bleiben erhalten. Der Import identifiziert den Wettbewerb über das Jahr
-`2027` und den Code `ligapro`.
+Der zweite speichert sie in einer Transaktion. Bestehende Tipps und
+bestätigte Anstoßzeiten bleiben erhalten. Der Worker übernimmt im
+Terminmodus neue bestätigte Uhrzeiten aus dem LigaPro-Feed. Der Import
+identifiziert den Wettbewerb über das Jahr `2027` und den Code `ligapro`.
 
 Quellen: [veröffentlichte Paarungen](https://www.primicias.ec/deportes/ligapro/ligapro-hizo-fixture-primera-fase-temporada-calendario-fecha-horario-139994/),
 [Vergleichskalender](https://elcrackdeportes.com/2026/12/ligapro-difunde-calendario-2027-ecuador-barcelona-ldu-idv/),

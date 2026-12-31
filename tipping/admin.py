@@ -379,6 +379,7 @@ class MatchAdmin(admin.ModelAdmin):
         "home_team",
         "away_team",
         "kickoff",
+        "kickoff_is_provisional",
         "source_status",
         "live_home_score",
         "live_away_score",

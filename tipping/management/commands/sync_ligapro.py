@@ -26,12 +26,19 @@ class Command(BaseCommand):
             ),
         )
 
+        parser.add_argument(
+            "--kickoffs-only",
+            action="store_true",
+            help="Übernimmt nur bestätigte Anstoßzeiten für geplante Partien.",
+        )
+
     def handle(self, *args, **options):
         apply = options["apply"]
 
         try:
             result = sync_ligapro_matches(
                 apply=apply,
+                kickoff_only=options["kickoffs_only"],
             )
 
         except LigaProFeedError as exc:

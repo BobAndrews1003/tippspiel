@@ -82,6 +82,8 @@ class DelegatedPredictionForm(forms.Form):
                     f"· Fecha {match.matchday}"
                 )
                 if match.kickoff is not None:
+                    if match.kickoff_is_provisional:
+                        label += " · Cierre provisional"
                     label += timezone.localtime(match.kickoff).strftime(" · %d/%m/%Y %H:%M")
                 yield match.pk, label
 
@@ -512,7 +514,7 @@ class GroupBrandingForm(forms.ModelForm):
 
 
 class BonusPredictionForm(forms.Form):
-    herbstmeister = forms.ChoiceField(label="Campeón de medio año", choices=[])
+    herbstmeister = forms.ChoiceField(label="Campeón de mitad de temporada", choices=[])
     meister = forms.ChoiceField(label="Campeón", choices=[])
     trainer_first = forms.ChoiceField(label="Primer cambio de entrenador", choices=[])
     topscorer = forms.ChoiceField(label="Máximo goleador", choices=[])
@@ -527,6 +529,10 @@ class BonusPredictionForm(forms.Form):
         team_choices = [("", "Seleccionar…")]
 
         if tournament is not None:
+            for name in ("herbstmeister", "meister"):
+                field = self.fields[name]
+                field.label = f"{field.label} · {tournament.name}"
+
             qs = (
                 Match.objects
                 .filter(tournament=tournament)

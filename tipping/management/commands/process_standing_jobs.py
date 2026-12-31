@@ -240,54 +240,33 @@ class Command(BaseCommand):
                 close_old_connections()
 
                 if (
-                    settings.LIGAPRO_SYNC_ENABLED
-                    and monotonic()
-                    >= next_ligapro_check
+                    (settings.LIGAPRO_SYNC_ENABLED or settings.LIGAPRO_SCHEDULE_SYNC_ENABLED)
+                    and monotonic() >= next_ligapro_check
                 ):
+                    kickoff_only = not settings.LIGAPRO_SYNC_ENABLED
+                    sync_delay = settings.LIGAPRO_SYNC_IDLE_SECONDS
                     try:
-                        sync_result = (
-                            sync_ligapro_matches(
-                                apply=True,
-                            )
-                        )
-
-                        if (
-                            sync_result.changed
-                            or sync_result.skipped
-                        ):
+                        sync_result = sync_ligapro_matches(apply=True, kickoff_only=kickoff_only)
+                        if sync_result.skipped:
+                            self.stderr.write(self.style.WARNING(
+                                f"LigaPro-Synchronisation: {sync_result.skipped} Partien konnten "
+                                "nicht eindeutig zugeordnet werden. Keine Änderungen gespeichert."
+                            ))
+                        elif sync_result.changed:
                             self.stdout.write(
-                                (
-                                    "LigaPro-Synchronisation: "
-                                    f"{sync_result.changed} geändert, "
-                                    f"{sync_result.final_updates} "
-                                    "Endergebnisse, "
-                                    f"{sync_result.skipped} übersprungen."
-                                )
+                                f"LigaPro-Synchronisation: {sync_result.changed} Partien geändert, "
+                                f"{sync_result.kickoff_updates} Anstoßzeiten und "
+                                f"{sync_result.final_updates} Endergebnisse."
                             )
-
                     except Exception as exc:
-                        self.stderr.write(
-                            self.style.ERROR(
-                                "LigaPro-Synchronisation "
-                                f"fehlgeschlagen: {exc}"
-                            )
-                        )
-
+                        self.stderr.write(self.style.ERROR(f"LigaPro-Synchronisation fehlgeschlagen: {exc}"))
                     finally:
-                        try:
-                            sync_delay = (
-                                next_ligapro_sync_delay()
-                            )
-
-                        except Exception:
-                            sync_delay = (
-                                settings.LIGAPRO_SYNC_LIVE_SECONDS
-                            )
-
-                        next_ligapro_check = (
-                            monotonic()
-                            + sync_delay
-                        )
+                        if not kickoff_only:
+                            try:
+                                sync_delay = next_ligapro_sync_delay()
+                            except Exception:
+                                sync_delay = settings.LIGAPRO_SYNC_LIVE_SECONDS
+                        next_ligapro_check = monotonic() + sync_delay
 
                 if (
                     settings.ACCOUNT_RETENTION_NOTICES_ENABLED

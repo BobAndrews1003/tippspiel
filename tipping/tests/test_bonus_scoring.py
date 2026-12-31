@@ -163,6 +163,25 @@ class BonusScoringTests(TestCase):
             5,
         )
 
+    def test_legacy_club_name_keeps_bonus_points_without_counting_it_twice(self):
+        self.tournament.champion = "CD Universidad Católica del Ecuador"
+        self.tournament.relegated_teams = "Universidad Católica, Equipo F"
+        self.tournament.save(update_fields=["champion", "relegated_teams"])
+        self.assertEqual(self.tournament.champion, "Universidad Catolica")
+        self.assertEqual(self.tournament.relegated_teams, "Universidad Catolica, Equipo F")
+
+        champion = self.create_prediction("meister", "Universidad Catolica")
+        relegated = self.create_prediction("relegation1", "Universidad Catolica")
+        legacy = self.create_prediction("relegation2", "Universidad Catolica")
+        BonusPrediction.objects.filter(pk=legacy.pk).update(
+            value="Universidad Católica del Ecuador",
+        )
+        legacy.refresh_from_db()
+        self.assertEqual(
+            bonus_points_for_user(self.tournament, [champion, relegated, legacy]),
+            10,
+        )
+
     def test_missing_official_result_gives_no_points(
         self,
     ):

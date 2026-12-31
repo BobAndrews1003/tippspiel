@@ -109,6 +109,18 @@ class LiveScoringViewTests(TestCase):
         self.assertContains(response, "EN VIVO")
         self.assertContains(response, "window.location.reload()")
 
+    def test_en_vivo_shows_the_full_configured_club_name(self):
+        self.match.home_team = "Universidad Católica del Ecuador"
+        self.match.save(update_fields=["home_team"])
+        self.match.refresh_from_db()
+        self.assertEqual(self.match.home_team, "Universidad Catolica")
+
+        response = self.client.get(reverse("spieltag"), {"md": 1})
+
+        self.assertContains(response, "Universidad Catolica")
+        self.assertNotContains(response, "Universidad Católica del Ecuador")
+        self.assertNotContains(response, ">CATO<")
+
     def test_live_round_precedes_scheduled_round_on_en_vivo(self):
         Match.objects.create(
             tournament=self.tournament,

@@ -195,6 +195,11 @@ def build_advanced_group_stats(
             tournament_id__in=tournament_ids,
             kickoff__lte=now,
         )
+        .filter(
+            Q(kickoff_is_provisional=False)
+            | Q(home_score__isnull=False, away_score__isnull=False)
+            | Q(source_status__in=(Match.SourceStatus.LIVE, Match.SourceStatus.FINISHED))
+        )
         .exclude(matchday__isnull=True)
         .values("id", "tournament_id", "matchday", "kickoff")
         .order_by("kickoff", "tournament_id", "matchday", "id")

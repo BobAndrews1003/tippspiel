@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
-import re
-import unicodedata
+from datetime import date, datetime, time, timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -11,6 +9,12 @@ from django.utils import timezone
 import requests
 
 from .models import MAX_GOALS, Match, Tournament
+from .team_names import (
+    UNIVERSIDAD_CATOLICA,
+    UNIVERSIDAD_CATOLICA_ALIASES,
+    canonical_team_name,
+    team_name_key,
+)
 
 
 LIGAPRO_SOURCE = "ligapro_official"
@@ -57,25 +61,8 @@ class LigaProSyncResult:
         )
 
 
-def _normalized_team_name(value: str) -> str:
-    decomposed = unicodedata.normalize(
-        "NFKD",
-        value,
-    )
-    ascii_value = "".join(
-        character
-        for character in decomposed
-        if not unicodedata.combining(character)
-    )
-    return re.sub(
-        r"[^a-z0-9]+",
-        " ",
-        ascii_value.casefold(),
-    ).strip()
-
-
 TEAM_ALIASES = {
-    _normalized_team_name(source): canonical
+    team_name_key(source): canonical
     for source, canonical in {
         "Orense SC": "Orense",
         "Orense": "Orense",
@@ -106,18 +93,12 @@ TEAM_ALIASES = {
         "9 de Octubre FC": "9 de Octubre",
         "Libertad Fútbol Club": "Libertad FC",
         "Libertad FC": "Libertad FC",
-        (
-            "CD Universidad Católica del Ecuador"
-        ): "Universidad Católica del Ecuador",
-        (
-            "Universidad Católica del Ecuador"
-        ): "Universidad Católica del Ecuador",
         "CS Emelec": "Emelec",
         "Emelec": "Emelec",
         "Manta FC": "Manta",
         "Manta": "Manta",
     }.items()
-}
+} | dict.fromkeys(UNIVERSIDAD_CATOLICA_ALIASES, UNIVERSIDAD_CATOLICA)
 
 
 STATUS_MAP = {
@@ -137,7 +118,7 @@ def _canonical_team_name(value) -> str:
             "Ein Spiel enthält keinen gültigen Mannschaftsnamen."
         )
 
-    normalized = _normalized_team_name(value)
+    normalized = team_name_key(value)
 
     try:
         return TEAM_ALIASES[normalized]
@@ -202,7 +183,7 @@ def _parse_kickoff(
     match_date: date,
     value,
 ) -> datetime | None:
-    if value is None or value == "":
+    if value is None or (isinstance(value, str) and value.strip() in {"", "-", "–", "—"}):
         return None
 
     if not isinstance(value, str):
@@ -338,15 +319,17 @@ def parse_ligapro_payload(
                     f"Beendetes Spiel {external_id} hat kein Ergebnis."
                 )
 
+            kickoff = _parse_kickoff(match_date, row.get("horaPartido"))
+            # Ein Datum mit 00:00 ist bei geplanten Spielen noch kein bestätigter Anstoß.
+            if status == Match.SourceStatus.SCHEDULED and kickoff and kickoff.time() == time.min:
+                kickoff = None
+
             fixtures.append(
                 LigaProFixture(
                     external_id=external_id,
                     source_round=source_round,
                     match_date=match_date,
-                    kickoff=_parse_kickoff(
-                        match_date,
-                        row.get("horaPartido"),
-                    ),
+                    kickoff=kickoff,
                     home_team=_canonical_team_name(
                         local.get("razonSocialLocal")
                     ),
@@ -419,8 +402,8 @@ def _candidate_matches(
         for match in matches
         if (
             not match.external_source
-            and match.home_team == fixture.home_team
-            and match.away_team == fixture.away_team
+            and canonical_team_name(match.home_team) == fixture.home_team
+            and canonical_team_name(match.away_team) == fixture.away_team
             and (
                 match.matchday == fixture.source_round
                 or match.stage_round == fixture.source_round
@@ -429,7 +412,7 @@ def _candidate_matches(
     ]
 
     if len(candidates) <= 1 or any(
-        match.kickoff is None for match in candidates
+        match.kickoff is None or match.kickoff_is_provisional for match in candidates
     ):
         return candidates
 
@@ -472,7 +455,7 @@ def _apply_fixture_to_match(
         setattr(match, field_name, value)
         update_fields.append(field_name)
 
-        if field_name == "kickoff":
+        if field_name in {"kickoff", "kickoff_is_provisional"}:
             kickoff_changed = True
 
         if field_name in {
@@ -500,8 +483,10 @@ def _apply_fixture_to_match(
         # Ein alter Termin bleibt historisch erhalten, bis die Quelle die
         # Partie ohne bestätigte Uhrzeit wieder als geplant meldet.
         set_value("kickoff", None)
+        set_value("kickoff_is_provisional", False)
     elif fixture.status not in suspended_statuses and fixture.kickoff is not None:
         set_value("kickoff", fixture.kickoff)
+        set_value("kickoff_is_provisional", False)
 
     # Ein bereits bestätigtes Endergebnis wird nicht durch einen
     # vorübergehend zurückgestuften Quellstatus entwertet.
@@ -551,6 +536,7 @@ def sync_ligapro_matches(
     *,
     apply: bool,
     fixtures: list[LigaProFixture] | None = None,
+    kickoff_only: bool = False,
 ) -> LigaProSyncResult:
     if fixtures is None:
         fixtures = fetch_ligapro_fixtures()
@@ -586,22 +572,20 @@ def sync_ligapro_matches(
             "Die LigaPro-Quelle kann nur Partien mit Wertung nach 90 Minuten aktualisieren."
         )
 
-    matches = list(
-        Match.objects
-        .filter(tournament=tournament)
-        .select_related("stage")
-        .order_by("id")
-    )
-    linked_by_external_id = {
-        match.external_id: match
-        for match in matches
-        if match.external_source == LIGAPRO_SOURCE
-    }
-    used_match_ids = set()
-    synced_match_ids = []
-    sync_time = timezone.now()
-
     with transaction.atomic():
+        matches = Match.objects.filter(tournament=tournament)
+        if apply:
+            matches = matches.select_for_update()
+        matches = list(matches.order_by("pk"))
+        linked_by_external_id = {
+            match.external_id: match
+            for match in matches
+            if match.external_source == LIGAPRO_SOURCE
+        }
+        used_match_ids = set()
+        synced_match_ids = []
+        sync_time = timezone.now()
+
         for fixture in fixtures:
             label = _fixture_label(fixture)
             match = linked_by_external_id.get(
@@ -611,8 +595,8 @@ def sync_ligapro_matches(
 
             if match is not None:
                 if (
-                    match.home_team != fixture.home_team
-                    or match.away_team != fixture.away_team
+                    canonical_team_name(match.home_team) != fixture.home_team
+                    or canonical_team_name(match.away_team) != fixture.away_team
                 ):
                     result.conflicts.append(
                         f"{label}: Mannschaften weichen von der "
@@ -645,6 +629,23 @@ def sync_ligapro_matches(
 
             used_match_ids.add(match.id)
             result.matched += 1
+
+            if kickoff_only:
+                if (
+                    not match.has_result
+                    and match.source_status not in Match.BLOCKED_TIP_STATUSES
+                    and (match.kickoff_is_provisional or match.kickoff is None or match.kickoff > sync_time)
+                    and fixture.status == Match.SourceStatus.SCHEDULED
+                    and fixture.kickoff is not None
+                    and (match.kickoff != fixture.kickoff or match.kickoff_is_provisional)
+                ):
+                    result.changed += 1
+                    result.kickoff_updates += 1
+                    if apply:
+                        match.kickoff = fixture.kickoff
+                        match.kickoff_is_provisional = False
+                        match.save(update_fields=["kickoff", "kickoff_is_provisional"])
+                continue
 
             (
                 update_fields,

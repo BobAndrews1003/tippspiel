@@ -56,9 +56,10 @@ def pending_predictions_by_user(matches, user_ids, *, exclude_deliveries=()):
     return pending
 
 
-def match_tip_url(group_id, tournament_id, matchday):
+def match_tip_url(group_id, tournament_id, matchday, *, match_id=None):
     return reverse(
         "group_tip_redirect",
         args=[group_id],
         query={"competition": tournament_id, "md": matchday},
+        fragment=f"partido-{match_id}" if match_id is not None else None,
     )

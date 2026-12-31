@@ -1,7 +1,8 @@
 import csv
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime, time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -10,10 +11,12 @@ from django.db.models import Q
 from django.utils import timezone
 
 from tipping.models import Match, Season, Tournament, TournamentStage
+from tipping.team_names import canonical_team_name
 from tipping.tournament_stages import ensure_default_stages
 
 
 MATCHDAYS = range(1, 31)
+ECUADOR_TIMEZONE = ZoneInfo("America/Guayaquil")
 
 
 def read_fixtures(path):
@@ -30,8 +33,8 @@ def read_fixtures(path):
             line_error = f"Ungültige Spielplan-Zeile {reader.line_num}."
             try:
                 matchday = int(row["matchday"])
-                home = row["home_team"].strip()
-                away = row["away_team"].strip()
+                home = canonical_team_name(row["home_team"].strip())
+                away = canonical_team_name(row["away_team"].strip())
                 kickoff = datetime.fromisoformat(row["kickoff"]) if row["kickoff"] else None
             except (AttributeError, ValueError, TypeError) as exc:
                 raise CommandError(line_error) from exc
@@ -61,6 +64,30 @@ def read_fixtures(path):
     return fixtures
 
 
+def read_round_starts(path):
+    starts = {}
+    with path.open(encoding="utf-8", newline="") as source:
+        reader = csv.DictReader(source)
+        if reader.fieldnames != ["matchday", "first_date"]:
+            raise CommandError("Die LigaPro-Spieltagsdaten haben eine ungültige Kopfzeile.")
+        for row in reader:
+            line_error = f"Ungültiges LigaPro-Spieltagsdatum in Zeile {reader.line_num}."
+            try:
+                matchday = int(row["matchday"])
+                first_date = date.fromisoformat(row["first_date"])
+            except (TypeError, ValueError) as exc:
+                raise CommandError(line_error) from exc
+            if None in row or matchday not in MATCHDAYS or matchday in starts or first_date.year != 2027:
+                raise CommandError(line_error)
+            starts[matchday] = datetime.combine(first_date, time.min, ECUADOR_TIMEZONE)
+
+    if set(starts) != set(MATCHDAYS) or any(
+        starts[day] >= starts[day + 1] for day in MATCHDAYS[:-1]
+    ):
+        raise CommandError("Erwartet wird je ein aufsteigendes Startdatum für alle 30 Spieltage.")
+    return starts
+
+
 class Command(BaseCommand):
     help = "Prüft oder importiert den regulären Spielplan der LigaPro 2027."
 
@@ -69,8 +96,10 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        base_dir = Path(settings.BASE_DIR)
         try:
-            fixtures = read_fixtures(Path(settings.BASE_DIR) / "ligapro_2027.csv")
+            fixtures = read_fixtures(base_dir / "ligapro_2027.csv")
+            round_starts = read_round_starts(base_dir / "ligapro_2027_matchdays.csv")
         except (OSError, csv.Error) as exc:
             raise CommandError(f"Spielplan konnte nicht gelesen werden: {exc}") from exc
 
@@ -110,7 +139,11 @@ class Command(BaseCommand):
                 Q(matchday__in=MATCHDAYS) | Q(matchday__isnull=True),
             )
             for match in matches:
-                key = (match.matchday, match.home_team, match.away_team)
+                key = (
+                    match.matchday,
+                    canonical_team_name(match.home_team),
+                    canonical_team_name(match.away_team),
+                )
                 if (
                     key not in fixtures
                     or key in existing
@@ -123,7 +156,10 @@ class Command(BaseCommand):
         new_matches = []
         scheduled_matches = []
         for (matchday, home, away), kickoff in fixtures.items():
+            provisional = kickoff is None
+            planned_kickoff = kickoff or round_starts[matchday]
             match = existing.get((matchday, home, away))
+
             if match is None:
                 new_matches.append(Match(
                     tournament=tournament,
@@ -132,19 +168,35 @@ class Command(BaseCommand):
                     stage_round=matchday,
                     home_team=home,
                     away_team=away,
-                    kickoff=kickoff,
+                    kickoff=planned_kickoff,
+                    kickoff_is_provisional=provisional,
                 ))
-            elif kickoff is not None and match.kickoff is None:
-                match.kickoff = kickoff
+                continue
+
+            # Termine aus dem Admin oder vom Feed haben Vorrang vor dem CSV.
+            if (
+                match.has_result
+                or match.source_status in Match.BLOCKED_TIP_STATUSES
+                or (match.kickoff is not None and not match.kickoff_is_provisional)
+                or (match.external_source and (match.kickoff is None or provisional))
+            ):
+                continue
+
+            if (match.kickoff, match.kickoff_is_provisional) != (planned_kickoff, provisional):
+                match.kickoff = planned_kickoff
+                match.kickoff_is_provisional = provisional
                 scheduled_matches.append(match)
 
         if apply:
             Match.objects.bulk_create(new_matches)
-            Match.objects.bulk_update(scheduled_matches, ["kickoff"])
+            Match.objects.bulk_update(scheduled_matches, ["kickoff", "kickoff_is_provisional"])
 
         mode = "Import" if apply else "Prüfmodus"
         confirmed = sum(kickoff is not None for kickoff in fixtures.values())
+        new = len(new_matches)
+        updated = len(scheduled_matches)
+        provisional_updates = sum(match.kickoff_is_provisional for match in new_matches + scheduled_matches)
         self.stdout.write(self.style.SUCCESS(
             f"{mode}: {len(fixtures)} Partien, davon {confirmed} mit Anstoß im CSV. "
-            f"Neu: {len(new_matches)}, Anstoß ergänzt: {len(scheduled_matches)}."
+            f"Neu: {new}, Anstoß ergänzt: {updated}, davon vorläufig: {provisional_updates}."
         ))
